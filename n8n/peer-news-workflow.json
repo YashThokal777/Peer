@@ -1,0 +1,69 @@
+{
+  "name": "Peer – AI/Tech news ingest",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "hours", "hoursInterval": 2 }] } },
+      "id": "b1f0c6a0-0001-4000-8000-000000000001",
+      "name": "Every 2 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://hn.algolia.com/api/v1/search",
+        "sendQuery": true,
+        "queryParameters": { "parameters": [
+          { "name": "tags", "value": "front_page" },
+          { "name": "hitsPerPage", "value": "15" }
+        ] },
+        "options": { "timeout": 15000 }
+      },
+      "id": "b1f0c6a0-0002-4000-8000-000000000002",
+      "name": "Fetch Hacker News",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Inshorts-style: title + <=280 char summary + source link.\nconst AI = /\\b(ai|llm|gpt|claude|gemini|model|neural|ml|openai|anthropic|startup|chip|gpu|robot)/i;\nconst out = [];\nfor (const s of $input.first().json.hits) {\n  const text = (s.story_text || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n  let summary = text || `${s.points} points · ${s.num_comments} comments on Hacker News.`;\n  if (summary.length > 280) summary = summary.slice(0, 277).trimEnd() + '…';\n  out.push({ json: {\n    room_slug: 'ai-tech-news',\n    type: 'discussion',\n    title: s.title,\n    content: summary,\n    source_url: s.url || `https://news.ycombinator.com/item?id=${s.objectID}`,\n    _relevant: AI.test(s.title)\n  }});\n}\n// Prefer AI/tech-relevant stories, keep at most 8 per run.\nreturn out.sort((a, b) => b.json._relevant - a.json._relevant).slice(0, 8);"
+      },
+      "id": "b1f0c6a0-0003-4000-8000-000000000003",
+      "name": "Format summaries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.PEER_URL }}/api/posts",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "x-api-key", "value": "={{ $env.PEER_INGEST_API_KEY }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ room_slug: $json.room_slug, type: $json.type, title: $json.title, content: $json.content, source_url: $json.source_url }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "b1f0c6a0-0004-4000-8000-000000000004",
+      "name": "POST to Peer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 2 hours": { "main": [[{ "node": "Fetch Hacker News", "type": "main", "index": 0 }]] },
+    "Fetch Hacker News": { "main": [[{ "node": "Format summaries", "type": "main", "index": 0 }]] },
+    "Format summaries": { "main": [[{ "node": "POST to Peer", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}
