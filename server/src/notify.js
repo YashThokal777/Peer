@@ -3,12 +3,12 @@
 import { db } from './db.js';
 import { emitToUser } from './realtime.js';
 
-export async function notify(userIds, { kind, postId, actorId, body }) {
+export async function notify(userIds, { kind, postId, actorId, body, link }) {
   const ids = [...new Set(userIds)].filter((id) => id && id !== actorId);
   for (const userId of ids) {
     const n = await db.one(
-      `INSERT INTO notifications (user_id, kind, post_id, actor_id, body) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [userId, kind, postId ?? null, actorId ?? null, body],
+      `INSERT INTO notifications (user_id, kind, post_id, actor_id, body, link) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [userId, kind, postId ?? null, actorId ?? null, body, link ?? null],
     );
     emitToUser(userId, 'notification', n);
   }

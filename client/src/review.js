@@ -21,7 +21,6 @@ export const ROAST = {
 export const SCORE_KEYS = ['clarity', 'impact', 'format', 'relevance'];
 export const SCORE_LABELS = { clarity: 'Clarity', impact: 'Impact', format: 'Format', relevance: 'Relevance' };
 
-export const TOP_REVIEWER_REP = 15;
 
 async function pdfjs() {
   const lib = await import('pdfjs-dist');

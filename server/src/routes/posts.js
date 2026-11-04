@@ -13,6 +13,7 @@ import { emitToPost, emitToRoom } from '../realtime.js';
 import { notify, reviewersOf } from '../notify.js';
 import { suggestRewrite } from '../ai.js';
 import { COMMENT_SELECT, POST_SELECT, getComment, getPost } from '../queries.js';
+import { OUTCOME_POINTS } from '../levels.js';
 
 const r = Router();
 
@@ -191,10 +192,10 @@ r.get('/:id', ah(async (req, res) => {
     db.many(`SELECT ${COMMENT_SELECT} WHERE c.post_id = $2 ORDER BY c.created_at ASC, c.id ASC`, [req.user?.id ?? null, post.id]),
     db.one('SELECT id, slug, name FROM rooms WHERE id = $1', [post.room_id]),
   ]);
-  const [versions, scores] = post.type === 'feedback_request'
-    ? await Promise.all([versionsOf(post), scoreSummary(post.id, req.user?.id)])
-    : [[], null];
-  res.json({ post, pins, comments, room, versions, scores });
+  const [versions, scores, outcomes] = post.type === 'feedback_request'
+    ? await Promise.all([versionsOf(post), scoreSummary(post.id, req.user?.id), outcomesOf(rootOf(post))])
+    : [[], null, []];
+  res.json({ post, pins, comments, room, versions, scores, outcomes });
 }));
 
 r.delete('/:id', requireAuth, ah(async (req, res) => {
@@ -323,6 +324,77 @@ r.post('/:id/ping-reviewers', requireAuth, ah(async (req, res) => {
     body: `${req.user.name} made changes and asked for another look at their ${docLabel(post)}`,
   });
   res.json({ notified: reviewers.filter((id) => id !== req.user.id).length });
+}));
+
+// ---------- outcomes: "I got the interview" ----------
+const OUTCOME_KINDS = Object.keys(OUTCOME_POINTS);
+const OUTCOME_TEXT = { interview: 'an interview', offer: 'an offer' };
+const outcomesOf = (rootId) => db.many(
+  `SELECT o.id, o.kind, o.company, o.created_at, (SELECT count(*)::int FROM outcome_credits c WHERE c.outcome_id = o.id) AS credited
+   FROM outcomes o WHERE o.root_id = $1 ORDER BY o.created_at`,
+  [rootId],
+);
+
+// The author reports an interview or offer. Everyone who reviewed any version
+// gets karma (once per kind per document) and a notification saying so.
+r.post('/:id/outcomes', requireAuth, ah(async (req, res) => {
+  const post = await requirePost(req.params.id);
+  if (post.author_id !== req.user.id) throw forbidden('Only the author can report an outcome');
+  if (post.type !== 'feedback_request') throw bad('Only feedback requests have outcomes');
+  const kind = oneOf(req.body.kind, 'kind', OUTCOME_KINDS);
+  const company = str(req.body.company, 'Company', { max: 80, optional: true });
+  const root = rootOf(post);
+  const reviewers = (await reviewersOf(root)).filter((id) => id !== post.author_id);
+  const points = OUTCOME_POINTS[kind];
+
+  const result = await db.tx(async (t) => {
+    const o = (await t.query(
+      `INSERT INTO outcomes (root_id, post_id, author_id, kind, company) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (root_id, kind) DO NOTHING RETURNING *`,
+      [root, post.id, req.user.id, kind, company],
+    )).rows[0];
+    if (!o) {
+      // Already reported: only the company name can change, and nobody is credited twice.
+      await t.query('UPDATE outcomes SET company = $3 WHERE root_id = $1 AND kind = $2', [root, kind, company]);
+      return { created: false };
+    }
+    for (const uid of reviewers) {
+      await t.query('INSERT INTO outcome_credits (outcome_id, user_id, points) VALUES ($1, $2, $3)', [o.id, uid, points]);
+      await t.query('UPDATE users SET reputation = reputation + $2 WHERE id = $1', [uid, points]);
+    }
+    return { created: true };
+  });
+
+  const outcomes = await outcomesOf(root);
+  emitToPost(post.id, 'post:outcomes', { postId: post.id, outcomes });
+  if (result.created) {
+    const at = company ? ` at ${company}` : '';
+    notify(reviewers, {
+      kind: 'outcome', postId: post.id, actorId: req.user.id,
+      body: `Your review helped ${req.user.name} get ${OUTCOME_TEXT[kind]}${at}. +${points} karma`,
+    }).catch((e) => console.error('[notify]', e));
+  }
+  res.status(result.created ? 201 : 200).json({ outcomes, credited: result.created ? reviewers.length : 0 });
+}));
+
+// Undo a mistaken report: takes back exactly the karma it gave.
+r.delete('/:id/outcomes/:kind', requireAuth, ah(async (req, res) => {
+  const post = await requirePost(req.params.id);
+  if (post.author_id !== req.user.id) throw forbidden('Only the author can change outcomes');
+  const kind = oneOf(req.params.kind, 'kind', OUTCOME_KINDS);
+  const root = rootOf(post);
+  await db.tx(async (t) => {
+    const o = (await t.query('SELECT id FROM outcomes WHERE root_id = $1 AND kind = $2 FOR UPDATE', [root, kind])).rows[0];
+    if (!o) return;
+    await t.query(
+      `UPDATE users u SET reputation = GREATEST(u.reputation - c.points, 0) FROM outcome_credits c WHERE c.outcome_id = $1 AND c.user_id = u.id`,
+      [o.id],
+    );
+    await t.query('DELETE FROM outcomes WHERE id = $1', [o.id]);
+  });
+  const outcomes = await outcomesOf(root);
+  emitToPost(post.id, 'post:outcomes', { postId: post.id, outcomes });
+  res.json({ outcomes });
 }));
 
 // AI rewrite for one pin: the client sends a crop of the page around the pin.

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../lib.js';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../app-context.jsx';
 
@@ -11,6 +12,19 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const next = params.get('next') || '/';
+  const [linkedin, setLinkedin] = useState(false);
+  useEffect(() => { api('/auth/providers').then((d) => setLinkedin(!!d.linkedin)).catch(() => {}); }, []);
+
+  async function withLinkedIn() {
+    setBusy(true);
+    try {
+      const r = await api('/auth/linkedin/start', { method: 'POST', body: { next } });
+      location.assign(r.url);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
 
   if (user) return <Navigate to={next} replace />;
 
@@ -35,6 +49,14 @@ export default function LoginPage() {
       <form className="surface auth-card" onSubmit={submit}>
         <h1>{mode === 'login' ? 'Welcome back' : 'Join Peer'}</h1>
         <p>{mode === 'login' ? 'Sign in to post in rooms and comment on resumes and decks.' : 'Get comments pinned to the exact line of your resume or deck.'}</p>
+        {linkedin && (
+          <>
+            <button type="button" className="btn block li-btn" disabled={busy} onClick={withLinkedIn}>
+              <span className="li-mark" aria-hidden="true">in</span> Continue with LinkedIn
+            </button>
+            <div className="or" aria-hidden="true"><span>or</span></div>
+          </>
+        )}
         {mode === 'register' && (
           <label className="field"><span>Name</span><input value={fields.name} onChange={set('name')} required maxLength={60} autoComplete="name" /></label>
         )}

@@ -23,4 +23,11 @@ export const config = {
   maxUploadBytes: 10 * 1024 * 1024,
   clientOrigin: (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(','),
   clientDist: path.resolve(root, '..', 'client', 'dist'),
+  // Where people open Peer in the browser. OAuth redirects come back here.
+  publicUrl: (process.env.PUBLIC_URL || (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0]).replace(/\/$/, ''),
+  linkedin: {
+    clientId: process.env.LINKEDIN_CLIENT_ID || '',
+    clientSecret: process.env.LINKEDIN_CLIENT_SECRET || '',
+    redirectUri: process.env.LINKEDIN_REDIRECT_URI || '',
+  },
 };

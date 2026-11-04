@@ -15,6 +15,9 @@ import roomRoutes from './routes/rooms.js';
 import postRoutes, { commentsRouter } from './routes/posts.js';
 import notificationRoutes from './routes/notifications.js';
 import newsRoutes from './routes/news.js';
+import reviewRoutes from './routes/reviews.js';
+import userRoutes from './routes/users.js';
+import eventRoutes, { startEventReminders } from './routes/events.js';
 import { startNewsSchedule } from './news/ingest.js';
 
 await initDb();
@@ -45,6 +48,9 @@ app.use('/api/posts', postRoutes);
 app.use('/api/comments', commentsRouter);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/news', newsRoutes);
+app.use('/api/reviews', reviewRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/events', eventRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 // In production the server also serves the built React app.
@@ -59,9 +65,11 @@ const server = http.createServer(app);
 initRealtime(server);
 server.listen(config.port, () => console.log(`[peer] API on http://localhost:${config.port}`));
 const stopNews = startNewsSchedule();
+const stopEvents = startEventReminders();
 
 async function shutdown(signal) {
   stopNews();
+  stopEvents();
   console.log(`[peer] ${signal} received, shutting down`);
   server.close();
   await closeRealtime();

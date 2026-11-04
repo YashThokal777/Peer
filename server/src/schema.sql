@@ -149,3 +149,56 @@ ALTER TABLE posts ADD COLUMN IF NOT EXISTS published_at timestamptz;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS source_name text;
 CREATE INDEX IF NOT EXISTS posts_room_category_idx ON posts (room_id, category);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS news_categories text[] NOT NULL DEFAULT '{}';
+
+-- ---------- Engagement: outcomes, karma levels, review queue, profiles, events ----------
+-- "I got the interview": one row per kind per document (all versions share root_id).
+-- Each reviewer credited for an outcome is recorded, so removing it takes back exactly what was given.
+CREATE TABLE IF NOT EXISTS outcomes (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  root_id    uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  post_id    uuid REFERENCES posts(id) ON DELETE SET NULL,
+  author_id  uuid REFERENCES users(id) ON DELETE CASCADE,
+  kind       text NOT NULL CHECK (kind IN ('interview', 'offer')),
+  company    text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (root_id, kind)
+);
+CREATE TABLE IF NOT EXISTS outcome_credits (
+  outcome_id uuid NOT NULL REFERENCES outcomes(id) ON DELETE CASCADE,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  points     integer NOT NULL,
+  PRIMARY KEY (outcome_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS outcome_credits_user_idx ON outcome_credits (user_id);
+
+-- Public profile and reviewer preferences.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS headline text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS linkedin_url text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS review_roles text[] NOT NULL DEFAULT '{}';
+-- Sign in with LinkedIn (OpenID Connect): the stable subject id from LinkedIn.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS linkedin_sub text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_linkedin_sub_uniq ON users (linkedin_sub) WHERE linkedin_sub IS NOT NULL;
+
+-- Notifications that point somewhere other than a post (a room, a profile).
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link text;
+
+-- Live review hours: scheduled in a room, optionally repeating every week.
+CREATE TABLE IF NOT EXISTS events (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id      uuid NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  host_id      uuid REFERENCES users(id) ON DELETE SET NULL,
+  title        text NOT NULL,
+  description  text NOT NULL DEFAULT '',
+  starts_at    timestamptz NOT NULL,
+  duration_min integer NOT NULL DEFAULT 60 CHECK (duration_min BETWEEN 15 AND 240),
+  weekly       boolean NOT NULL DEFAULT true,
+  reminded_for timestamptz,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS events_room_idx ON events (room_id);
+CREATE TABLE IF NOT EXISTS event_rsvps (
+  event_id   uuid NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_id, user_id)
+);

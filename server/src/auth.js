@@ -4,8 +4,15 @@ import { config } from './config.js';
 import { db } from './db.js';
 import { HttpError } from './http.js';
 
-export const publicUser = (u) =>
-  u && { id: u.id, name: u.name, email: u.email, avatar_url: u.avatar_url, is_bot: u.is_bot, reputation: u.reputation ?? 0, news_categories: u.news_categories ?? [] };
+import { levelOf } from './levels.js';
+
+// The signed-in user's own view of their account (includes email).
+export const publicUser = (u) => u && {
+  id: u.id, name: u.name, email: u.email, avatar_url: u.avatar_url, is_bot: u.is_bot,
+  reputation: u.reputation ?? 0, level: levelOf(u.reputation ?? 0).id, news_categories: u.news_categories ?? [],
+  headline: u.headline ?? null, linkedin_url: u.linkedin_url ?? null, review_roles: u.review_roles ?? [],
+  linkedin_verified: !!u.linkedin_sub, has_password: !!u.password_hash,
+};
 
 export const signToken = (user) =>
   jwt.sign({ sub: user.id, name: user.name }, config.jwtSecret, { expiresIn: config.jwtTtl });

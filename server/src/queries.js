@@ -12,6 +12,7 @@ export const POST_SELECT = `
 export const COMMENT_SELECT = `
   c.*, u.name AS author_name, u.avatar_url AS author_avatar,
   COALESCE(u.reputation, 0) AS author_reputation, COALESCE(u.is_bot, false) AS author_is_bot,
+  (u.linkedin_sub IS NOT NULL) AS author_linkedin,
   EXISTS (SELECT 1 FROM comment_votes v WHERE v.comment_id = c.id AND v.user_id = $1) AS voted
   FROM comments c LEFT JOIN users u ON u.id = c.user_id`;
 

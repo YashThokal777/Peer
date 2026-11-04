@@ -51,7 +51,7 @@ export default function Notifications() {
             <ul>
               {items.map((n) => (
                 <li key={n.id} className={n.read_at ? undefined : 'unread'}>
-                  <Link to={`/p/${n.post_id}`} onClick={() => setOpen(false)}>
+                  <Link to={n.link || (n.post_id ? `/p/${n.post_id}` : '/')} onClick={() => setOpen(false)}>
                     <span>{n.body}</span>
                     <span className="meta">{timeAgo(n.created_at)}</span>
                   </Link>

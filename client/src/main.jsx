@@ -9,6 +9,9 @@ import RoomPage from './pages/RoomPage.jsx';
 import PostPage from './pages/PostPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import NewsPage from './pages/NewsPage.jsx';
+import ReviewQueuePage from './pages/ReviewQueuePage.jsx';
+import ProfilePage from './pages/ProfilePage.jsx';
+import LinkedInCallback from './pages/LinkedInCallback.jsx';
 import './styles.css';
 
 function Header() {
@@ -18,16 +21,18 @@ function Header() {
   return (
     <header className="topbar">
       <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true" />Peer</Link>
-      <nav><NavLink to="/" end>Rooms</NavLink><NavLink to="/news">News</NavLink></nav>
+      <nav><NavLink to="/" end>Rooms</NavLink><NavLink to="/review">Review</NavLink><NavLink to="/news">News</NavLink></nav>
       <div className="topbar-right">
         {/* Quiet when healthy; only speak up when live updates are paused. */}
         {!connected && <span className="offline" role="status">Reconnecting… changes will sync when you’re back</span>}
         {user ? (
           <>
             <Notifications key={user.id} />
-            <Avatar user={user} size={28} />
-            <span className="me-name">{user.name}</span>
-            <button className="btn quiet sm" onClick={signOut}>Sign out</button>
+            <Link to={`/u/${user.id}`} className="me" aria-label={`Your profile, ${user.name}`}>
+              <Avatar user={user} size={28} />
+              <span className="me-name">{user.name}</span>
+            </Link>
+            <button className="btn quiet sm signout" onClick={signOut}>Sign out</button>
           </>
         ) : (
           <Link className="btn primary sm" to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`}>Sign in</Link>
@@ -69,6 +74,9 @@ function App() {
             <Route path="/r/:slug" element={<RoomPage />} />
             <Route path="/p/:id" element={<PostPage />} />
             <Route path="/news" element={<NewsPage />} />
+            <Route path="/review" element={<ReviewQueuePage />} />
+            <Route path="/u/:id" element={<ProfilePage />} />
+            <Route path="/auth/linkedin" element={<LinkedInCallback />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

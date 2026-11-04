@@ -4,6 +4,8 @@ import rateLimit from 'express-rate-limit';
 import { db } from '../db.js';
 import { ah, bad, str, HttpError } from '../http.js';
 import { publicUser, requireAuth, signToken } from '../auth.js';
+import { config } from '../config.js';
+import { finish, linkedinEnabled, startUrl } from '../linkedin.js';
 
 const r = Router();
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
@@ -36,5 +38,56 @@ r.post('/login', limiter, ah(async (req, res) => {
 }));
 
 r.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
+
+// ---------- Sign in with LinkedIn ----------
+r.get('/providers', (_req, res) => res.json({ linkedin: linkedinEnabled() }));
+
+// Returns the LinkedIn URL to open. With `link: true` (signed in), the account
+// is connected to the current user instead of signing in.
+r.post('/linkedin/start', limiter, (req, res) => {
+  if (!linkedinEnabled()) throw new HttpError(404, 'LinkedIn sign-in isn’t set up on this server');
+  if (req.body?.link && !req.user) throw new HttpError(401, 'Please sign in');
+  res.json({ url: startUrl(res, { next: req.body?.next, linkUserId: req.body?.link ? req.user.id : null }) });
+});
+
+const backToApp = (res, params) => res.redirect(`${config.publicUrl}/auth/linkedin#${new URLSearchParams(params)}`);
+
+r.get('/linkedin/callback', limiter, async (req, res) => {
+  if (!linkedinEnabled()) return backToApp(res, { error: 'LinkedIn sign-in isn’t set up on this server' });
+  try {
+    const { next, linkUserId, profile } = await finish(req, res);
+    const owner = await db.one('SELECT id FROM users WHERE linkedin_sub = $1', [profile.sub]);
+
+    if (linkUserId) {
+      if (owner && owner.id !== linkUserId) return backToApp(res, { error: 'That LinkedIn account is already connected to another Peer account.', next });
+      await db.query('UPDATE users SET linkedin_sub = $2 WHERE id = $1', [linkUserId, profile.sub]);
+      return backToApp(res, { linked: '1', next });
+    }
+
+    let user = owner && await db.one('SELECT * FROM users WHERE id = $1', [owner.id]);
+    if (!user) {
+      // Never attach LinkedIn to an existing account by email alone: anyone can
+      // register an email here without proving they own it.
+      if (profile.email && await db.one('SELECT 1 AS x FROM users WHERE email = $1', [profile.email])) {
+        return backToApp(res, { error: 'An account with this email already exists. Sign in with your password, then connect LinkedIn from your profile.', next });
+      }
+      user = await db.one(
+        `INSERT INTO users (name, email, linkedin_sub) VALUES ($1, $2, $3) RETURNING *`,
+        [profile.name, profile.email || `linkedin-${profile.sub}@users.peer.local`, profile.sub],
+      );
+    }
+    return backToApp(res, { token: signToken(user), next });
+  } catch (err) {
+    if (!err.userFacing) console.error('[linkedin]', err.message);
+    return backToApp(res, { error: err.userFacing ? err.message : 'LinkedIn sign-in failed. Try again.' });
+  }
+});
+
+// Disconnect. Only allowed when the account also has a password, so nobody locks themselves out.
+r.delete('/linkedin', requireAuth, ah(async (req, res) => {
+  if (!req.user.password_hash) throw bad('Set a password before disconnecting LinkedIn, or you won’t be able to sign in');
+  const user = await db.one('UPDATE users SET linkedin_sub = NULL WHERE id = $1 RETURNING *', [req.user.id]);
+  res.json({ user: publicUser(user) });
+}));
 
 export default r;

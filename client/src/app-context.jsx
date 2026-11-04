@@ -26,13 +26,21 @@ export function AuthProvider({ children }) {
     reconnectSocket();
   }, []);
 
+  // Used after LinkedIn sign-in (token in hand).
+  const acceptToken = useCallback(async (token) => {
+    setToken(token);
+    const d = await api('/auth/me');
+    setUser(d.user);
+    reconnectSocket();
+  }, []);
+
   const signOut = useCallback(() => {
     setToken(null);
     setUser(null);
     reconnectSocket();
   }, []);
 
-  const value = useMemo(() => ({ user, ready, signIn, signOut }), [user, ready, signIn, signOut]);
+  const value = useMemo(() => ({ user, ready, signIn, signOut, setUser, acceptToken }), [user, ready, signIn, signOut, acceptToken]);
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }
 export const useAuth = () => useContext(AuthCtx);

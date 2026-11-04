@@ -5,9 +5,9 @@ import { useAuth, useToast } from '../app-context.jsx';
 import { usePostState } from '../usePostState.js';
 import { useCommentActions } from '../useCommentActions.js';
 import AssetViewer from '../components/AssetViewer.jsx';
-import { ASSET_LABEL, Avatar, Icon, Spinner, VoteButton } from '../components/ui.jsx';
-import { CarryOver, JobPanel, ReviewMeta, Scorecard, TagFilter } from '../components/ReviewPanels.jsx';
-import { TAGS, TOP_REVIEWER_REP, cropAroundPin } from '../review.js';
+import { ASSET_LABEL, Avatar, Icon, LevelBadge, LinkedInMark, Spinner, UserLink, VoteButton } from '../components/ui.jsx';
+import { CarryOver, JobPanel, OutcomeBanner, ReviewMeta, Scorecard, TagFilter } from '../components/ReviewPanels.jsx';
+import { TAGS, cropAroundPin } from '../review.js';
 
 const byTime = (a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0);
 
@@ -160,7 +160,7 @@ export default function PostPage() {
           <div className="byline">
             {isFeedback && <><span className="tag">{ASSET_LABEL[post.asset_type]} review</span><span>·</span></>}
             <Avatar user={{ id: post.author_id, name: post.author_name }} size={18} />
-            <b>{post.author_name}</b><span>· {timeAgo(post.created_at)}</span>
+            <UserLink id={post.author_is_bot ? null : post.author_id} name={post.author_name} /><span>· {timeAgo(post.created_at)}</span>
             {post.source_url && <a href={post.source_url} target="_blank" rel="noreferrer noopener">{domainOf(post.source_url)} <Icon name="arrow-up-right" size={12} /></a>}
           </div>
         </div>
@@ -175,11 +175,12 @@ export default function PostPage() {
         </div>
       </div>
       {post.content && <p className="post-content">{post.content}</p>}
+      {isFeedback && <OutcomeBanner outcomes={state.outcomes || []} />}
       {isFeedback && (
         <ReviewMeta
           post={post} versions={state.versions || []} pins={pins} numbers={numbers} comments={comments} scores={state.scores}
           isOwner={user?.id === post.author_id} prevVersion={prevVersion} compare={compare} setCompare={setCompare}
-          toast={toast} onNewVersion={(p) => nav(`/p/${p.id}`)}
+          toast={toast} onNewVersion={(p) => nav(`/p/${p.id}`)} outcomes={state.outcomes || []} dispatch={dispatch}
         />
       )}
     </div>
@@ -341,9 +342,10 @@ function Comment({ c, actions, reply, canReply }) {
       <Avatar user={{ id: c.user_id, name: c.author_name }} size={22} />
       <div className="comment-body">
         <div className="comment-meta">
-          <b>{c.author_name || 'Deleted user'}</b>
+          {c.is_ai ? <b>{c.author_name}</b> : <UserLink id={c.user_id} name={c.author_name || 'Deleted user'} />}
+          {c.author_linkedin && <LinkedInMark />}
           {c.is_ai && <span className="chip ai">AI suggestion</span>}
-          {!c.is_ai && c.author_reputation >= TOP_REVIEWER_REP && <span className="badge" title={`${c.author_reputation} reputation`}>Top reviewer</span>}
+          {!c.is_ai && <LevelBadge reputation={c.author_reputation} />}
           <span>{c.failed ? 'not sent' : c.pending ? 'sending…' : timeAgo(c.created_at)}</span>
         </div>
         <p className={c.is_ai ? 'ai-text' : undefined}>{c.text}</p>

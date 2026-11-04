@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, domainOf, getSocket, timeAgo } from '../lib.js';
 import { useAuth, useToast } from '../app-context.jsx';
-import { ASSET_LABEL, Avatar, Icon, Spinner, VoteButton } from '../components/ui.jsx';
+import { ASSET_LABEL, Avatar, Icon, LevelBadge, Spinner, UserLink, VoteButton } from '../components/ui.jsx';
+import EventsPanel from '../components/EventsPanel.jsx';
 import Redactor from '../components/Redactor.jsx';
-import { ROAST, TOP_REVIEWER_REP } from '../review.js';
+import { ROAST } from '../review.js';
 
 export default function RoomPage() {
   const { slug } = useParams();
@@ -135,6 +136,8 @@ export default function RoomPage() {
           </div>
         </div>
 
+        <EventsPanel room={room} />
+
         {user ? <Composer room={room} onCreated={(p) => setPosts((ps) => (ps.some((x) => x.id === p.id) ? ps : [p, ...ps]))} />
           : <p className="signin-note"><Link to={`/login?next=/r/${room.slug}`}>Sign in</Link> to post, comment and leave feedback.</p>}
 
@@ -156,9 +159,9 @@ export default function RoomPage() {
             <ol>
               {topReviewers.map((u) => (
                 <li key={u.id}>
-                  <Avatar user={u} size={22} /> <span className="grow">{u.name}</span>
-                  <span className="meta" title="Reputation: +3 when an author marks your comment fixed, +1 per upvote">{u.reputation}</span>
-                  {u.reputation >= TOP_REVIEWER_REP && <span className="badge">Top reviewer</span>}
+                  <Avatar user={u} size={22} /> <UserLink id={u.id} name={u.name} className="grow" />
+                  <span className="meta" title="Karma">{u.reputation}</span>
+                  <LevelBadge reputation={u.reputation} />
                 </li>
               ))}
             </ol>
@@ -167,7 +170,7 @@ export default function RoomPage() {
         <h2>{members.length} {members.length === 1 ? 'member' : 'members'}</h2>
         <ul>
           {members.map((m) => (
-            <li key={m.id}><Avatar user={m} size={22} /> {m.name}{m.is_bot && <span className="meta">(bot)</span>}</li>
+            <li key={m.id}><Avatar user={m} size={22} /> {m.is_bot ? m.name : <UserLink id={m.id} name={m.name} />}{m.is_bot && <span className="meta">(bot)</span>}</li>
           ))}
         </ul>
       </aside>
@@ -187,7 +190,7 @@ function PostCard({ post, onVote, canVote, fresh }) {
             {post.version > 1 && <span className="chip">v{post.version}</span>}
             {post.roast_level && <span className="chip">{ROAST[post.roast_level]?.label}</span>}<span>·</span></>}
           <Avatar user={{ id: post.author_id, name: post.author_name }} size={18} />
-          <b>{post.author_name || 'Deleted user'}</b>
+          {post.author_is_bot ? <b>{post.author_name}</b> : <UserLink id={post.author_id} name={post.author_name || 'Deleted user'} />}
           {post.author_is_bot && <span>(bot)</span>}
           <span>· {timeAgo(post.created_at)}</span>
         </div>

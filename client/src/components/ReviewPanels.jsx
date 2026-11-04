@@ -5,14 +5,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib.js';
 import Redactor from './Redactor.jsx';
-import { Spinner } from './ui.jsx';
+import { Icon, Spinner } from './ui.jsx';
 import {
   ROAST, SCORE_KEYS, SCORE_LABELS, TAGS, buildFeedbackPdf, documentText, downloadBlob, keywordGap,
 } from '../review.js';
 
 const slug = (s) => (s || 'feedback').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'feedback';
 
-export function ReviewMeta({ post, versions, pins, numbers, comments, scores, isOwner, prevVersion, compare, setCompare, toast, onNewVersion }) {
+export function ReviewMeta({ post, versions, pins, numbers, comments, scores, isOwner, prevVersion, compare, setCompare, toast, onNewVersion, outcomes, dispatch }) {
   const [busy, setBusy] = useState('');
   const [file, setFile] = useState(null);
   const [redacting, setRedacting] = useState(false);
@@ -87,6 +87,8 @@ export function ReviewMeta({ post, versions, pins, numbers, comments, scores, is
         )}
       </div>
 
+      {isOwner && <OutcomeControls post={post} outcomes={outcomes} dispatch={dispatch} toast={toast} />}
+
       {file && (
         <div className="surface new-version">
           {redacting ? (
@@ -103,6 +105,75 @@ export function ReviewMeta({ post, versions, pins, numbers, comments, scores, is
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+const OUTCOME_LABEL = { interview: 'Got an interview', offer: 'Got an offer' };
+
+// Shown to everyone: what this resume led to.
+export function OutcomeBanner({ outcomes }) {
+  if (!outcomes.length) return null;
+  return (
+    <div className="outcome-banner" role="status">
+      {outcomes.map((o) => (
+        <span key={o.kind} className="outcome">
+          <Icon name="check" size={14} /> {OUTCOME_LABEL[o.kind]}{o.company ? ` at ${o.company}` : ''}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// The author reports an interview or offer. Every reviewer gets +10 karma
+// and a notification, which is the main reason people keep reviewing.
+function OutcomeControls({ post, outcomes, dispatch, toast }) {
+  const [kind, setKind] = useState(null);
+  const [company, setCompany] = useState('');
+  const [busy, setBusy] = useState(false);
+  const has = (k) => outcomes.some((o) => o.kind === k);
+
+  async function report(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await api(`/posts/${post.id}/outcomes`, { method: 'POST', body: { kind, company } });
+      dispatch({ type: 'outcomes', outcomes: r.outcomes });
+      toast(r.credited ? `Nice! We told your ${r.credited} ${r.credited === 1 ? 'reviewer' : 'reviewers'} their feedback helped.` : 'Saved.', 'ok');
+      setKind(null); setCompany('');
+    } catch (err) { toast(err.message); } finally { setBusy(false); }
+  }
+  async function undo(k) {
+    if (!confirm('Remove this? Your reviewers lose the karma it gave them.')) return;
+    try {
+      const r = await api(`/posts/${post.id}/outcomes/${k}`, { method: 'DELETE' });
+      dispatch({ type: 'outcomes', outcomes: r.outcomes });
+    } catch (err) { toast(err.message); }
+  }
+
+  if (kind) {
+    return (
+      <form className="surface outcome-form" onSubmit={report}>
+        <p><b>{kind === 'interview' ? 'Congratulations on the interview!' : 'Congratulations on the offer!'}</b> Your reviewers will hear that their feedback helped, and each gets +10 karma.</p>
+        <label className="field"><span>Company <span className="muted">(optional)</span></span>
+          <input value={company} maxLength={80} autoFocus onChange={(e) => setCompany(e.target.value)} placeholder="Stripe" />
+          <small>Shown on this post and on your reviewers’ profiles. Leave it empty to keep it private.</small>
+        </label>
+        <div className="row end">
+          <button type="button" className="btn quiet sm" onClick={() => setKind(null)}>Cancel</button>
+          <button className="btn primary sm" disabled={busy}>{busy ? 'Saving…' : 'Tell my reviewers'}</button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="row wrap outcome-actions">
+      {!has('interview') && <button type="button" className="btn sm" onClick={() => setKind('interview')}>I got an interview</button>}
+      {!has('offer') && <button type="button" className="btn sm" onClick={() => setKind('offer')}>I got an offer</button>}
+      {outcomes.map((o) => (
+        <button key={o.kind} type="button" className="link meta" onClick={() => undo(o.kind)}>Remove “{OUTCOME_LABEL[o.kind].toLowerCase()}”</button>
+      ))}
     </div>
   );
 }

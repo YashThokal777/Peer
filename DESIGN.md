@@ -85,3 +85,11 @@ redefines every token except `--sheet` and the inks.
 - Icons come from one stroke set (`Icon` in `components/ui.jsx`: 1.75px stroke, round caps), never unicode arrows.
 - Browser defaults are themed: text selection uses the accent tint, the caret is the accent, and scrollbars use `--rule-strong`.
 - Copy names the action: "Ask for feedback", "Post comment" and "Create room", not "Submit" or "Get started".
+
+## Engagement surfaces
+
+- **Level badges** reuse `.badge`. Helper is neutral (sunken), Expert uses the accent tint, Mentor is solid accent. Newbies show nothing, so threads stay quiet.
+- **Outcomes** use the success green (`--ok`) as a soft pill: the one place green fills a shape, because it marks a real result.
+- **Live events** get the accent border and a pulsing dot only while live. Upcoming ones are plain surfaces.
+- **LinkedIn mark** is LinkedIn's own blue (#0a66c2), kept tiny; it's the only third-party color in the app.
+- On phones, Sign out moves from the top bar to your profile page so the three nav links fit.

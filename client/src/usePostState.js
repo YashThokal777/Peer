@@ -16,7 +16,7 @@ function reducer(s, a) {
       // Keep in-flight optimistic items across a refetch.
       for (const c of Object.values(s.comments)) if (c.pending) comments[c.id] = c;
       for (const p of Object.values(s.pins)) if (p.pending) pins[p.id] = p;
-      return { ...s, status: 'ready', error: null, post: a.post, room: a.room, pins, comments, versions: a.versions || [], scores: a.scores || null };
+      return { ...s, status: 'ready', error: null, post: a.post, room: a.room, pins, comments, versions: a.versions || [], scores: a.scores || null, outcomes: a.outcomes || [] };
     }
     case 'error':
       return s.post ? s : { ...s, status: 'error', error: a.error };
@@ -84,6 +84,8 @@ function reducer(s, a) {
     case 'postUpdated':
       // Keep this viewer's own flags; the broadcast copy was built for the author.
       return s.post ? { ...s, post: { ...s.post, ...a.post, voted: s.post.voted, saved: s.post.saved } } : s;
+    case 'outcomes':
+      return { ...s, outcomes: a.outcomes };
     case 'scored':
       return { ...s, scores: { ...(s.scores || {}), count: a.count, avg: a.avg, ...(a.mine && { mine: a.mine }) } };
     default:
@@ -91,7 +93,7 @@ function reducer(s, a) {
   }
 }
 
-const initial = { status: 'loading', error: null, post: null, room: null, pins: {}, comments: {}, presence: [], versions: [], scores: null };
+const initial = { status: 'loading', error: null, post: null, room: null, pins: {}, comments: {}, presence: [], versions: [], scores: null, outcomes: [] };
 
 export function usePostState(postId, userId) {
   const [state, dispatch] = useReducer(reducer, initial);
@@ -131,6 +133,7 @@ export function usePostState(postId, userId) {
       'post:deleted': (m) => m.postId === postId && dispatch({ type: 'deleted' }),
       'post:updated': (m) => m.post?.id === postId && dispatch({ type: 'postUpdated', post: m.post }),
       'post:scored': (m) => m.postId === postId && dispatch({ type: 'scored', count: m.count, avg: m.avg }),
+      'post:outcomes': (m) => m.postId === postId && dispatch({ type: 'outcomes', outcomes: m.outcomes }),
       presence: (m) => m.postId === postId && dispatch({ type: 'presence', users: m.users }),
       cursor: (m) => cursorStore.set(m),
       'cursor:gone': ({ userId: id }) => cursorStore.remove(id),
