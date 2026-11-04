@@ -162,17 +162,42 @@ Every name links to a public profile (`/u/<id>`) with level, karma, documents re
 
 In a room, Experts (and the room's creator) can **Schedule** a live review: a name, start time, length and whether it repeats every week. Room members are notified when it's scheduled. People press **I'll be there**, and when it starts everyone who said so gets a "Live now" notification. While it's live the room and the review page show it with a **Join** button. Weekly events roll forward to the next week by themselves. A host can have up to 3 upcoming events.
 
-### Sign in with LinkedIn
+### Sign in with Google, GitHub or LinkedIn
 
-Optional, and off until you set the keys. Peer uses LinkedIn's OpenID Connect sign-in, which gives only the name, email and LinkedIn account id; job history isn't available without LinkedIn's partner program.
+Each is optional and off until you set its keys. Every provider's button appears on the sign-in page by itself once its keys are set, and people can connect or disconnect each one under **Sign-in methods** on their own profile.
+
+The redirect URL to register with each provider is `<PUBLIC_URL>/api/auth/<provider>/callback`. Locally `PUBLIC_URL` is `http://localhost:5173`, so for Google that's `http://localhost:5173/api/auth/google/callback`.
+
+**Google**
+
+1. In the Google Cloud console (https://console.cloud.google.com), create a project, then open **APIs & Services → OAuth consent screen**. Pick **External**, fill in the app name and support email, and add the scopes `openid`, `email` and `profile`.
+2. Under **Credentials → Create credentials → OAuth client ID**, choose **Web application**. Add `http://localhost:5173` as an authorized JavaScript origin and `http://localhost:5173/api/auth/google/callback` as an authorized redirect URI (plus the same with your real domain for production).
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `server/.env` and restart the server.
+
+While the consent screen is in **Testing**, only the test users you list can sign in. Publish it to let anyone in.
+
+**GitHub**
+
+1. Go to https://github.com/settings/developers → **OAuth Apps → New OAuth App**.
+2. Set the homepage URL to `PUBLIC_URL` and the authorization callback URL to `<PUBLIC_URL>/api/auth/github/callback`. A GitHub OAuth app allows one callback URL, so make one app for local and one for production.
+3. Generate a client secret, set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `server/.env`, and restart the server.
+
+Peer asks GitHub for `read:user user:email` and uses the primary email only when GitHub marks it verified.
+
+**LinkedIn**
+
+Peer uses LinkedIn's OpenID Connect sign-in, which gives only the name, email and LinkedIn account id; job history isn't available without LinkedIn's partner program.
 
 1. Create an app at https://www.linkedin.com/developers/apps. LinkedIn asks for a company page; a free one works.
 2. Under **Products**, add **Sign In with LinkedIn using OpenID Connect**.
-3. Under **Auth**, add the redirect URL `<PUBLIC_URL>/api/auth/linkedin/callback`. Locally that's `http://localhost:5173/api/auth/linkedin/callback`.
-4. Set `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` in `server/.env` (and `PUBLIC_URL` in production), then restart the server.
+3. Under **Auth**, add the redirect URL `<PUBLIC_URL>/api/auth/linkedin/callback`.
+4. Set `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` in `server/.env`, then restart the server.
 
-**Continue with LinkedIn** then appears on the sign-in page, and **Connect LinkedIn** on your own profile. Connected accounts show a small "in" mark next to their name.
+Accounts with LinkedIn connected show a small "in" mark next to their name.
 
-- The sign-in is tied to the browser that started it (a signed `state` plus a short-lived cookie), so another site can't sign you into someone else's account.
-- If a Peer account already uses the same email, LinkedIn sign-in is refused and the person is asked to sign in with their password and connect LinkedIn from their profile. Peer doesn't verify emails at sign-up, so matching by email alone would let someone take over an account.
-- Disconnecting is only possible when the account also has a password, so nobody locks themselves out.
+**How it stays safe**
+
+- Every sign-in is tied to the browser that started it (a signed `state` plus a short-lived cookie), so another site can't sign you into someone else's account. A `state` from one provider is rejected by another.
+- After sign-in, people only ever go back to a page on Peer, never to another site.
+- If a Peer account already uses the same email, the sign-in is refused and the person is asked to sign in the way they signed up and connect the new provider from their profile. Peer doesn't verify emails at sign-up, so matching by email alone would let someone who registered that email first keep a way into the account.
+- Disconnecting a provider is only possible when the account keeps another way in: a password or another connected provider.

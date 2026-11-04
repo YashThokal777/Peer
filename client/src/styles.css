@@ -529,7 +529,14 @@ button.chip:hover { background: var(--sunken); color: var(--ink); }
 .badge.level-mentor { background: var(--accent); color: var(--accent-ink); }
 .li-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 3px; background: #0a66c2; color: #fff; font-size: 10px; font-weight: 800; font-family: ui-sans-serif, system-ui, sans-serif; line-height: 1; vertical-align: 0.1em; flex: none; }
 h1 .li-mark { width: 20px; height: 20px; font-size: 12px; }
-.li-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); }
+.provider-list { display: grid; gap: var(--s2); }
+.provider-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); }
+.provider-mark { width: 18px; height: 18px; flex: none; }
+.signin-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; }
+.signin-list li { gap: var(--s3); align-items: center; padding: var(--s3) 0; border-top: 1px solid var(--rule); }
+.signin-list li:last-child { border-bottom: 1px solid var(--rule); }
+.signin-list p { margin: 0; }
+.signin-list .li-mark { width: 18px; height: 18px; font-size: 11px; }
 .or { display: flex; align-items: center; gap: var(--s3); color: var(--ink-3); font-size: var(--fs-meta); }
 .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--rule); }
 
@@ -610,3 +617,4 @@ h1 .li-mark { width: 20px; height: 20px; font-size: 12px; }
   .event-actions { justify-items: start; grid-auto-flow: column; align-items: center; }
   .profile-head { align-items: flex-start; }
 }
+.boot.dark { background: #121211; }

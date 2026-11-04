@@ -126,7 +126,7 @@ export default function RoomPage() {
       <section>
         <div className="room-head">
           <div>
-            <Link to="/" className="crumb"><Icon name="arrow-left" /> Rooms</Link>
+            <Link to="/rooms" className="crumb"><Icon name="arrow-left" /> Rooms</Link>
             <h1>{room.name}</h1>
             {room.description && <p className="measure">{room.description}</p>}
           </div>

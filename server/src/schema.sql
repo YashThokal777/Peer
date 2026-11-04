@@ -178,6 +178,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS review_roles text[] NOT NULL DEFAULT 
 -- Sign in with LinkedIn (OpenID Connect): the stable subject id from LinkedIn.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS linkedin_sub text;
 CREATE UNIQUE INDEX IF NOT EXISTS users_linkedin_sub_uniq ON users (linkedin_sub) WHERE linkedin_sub IS NOT NULL;
+-- Sign in with Google and GitHub: each provider's stable account id.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_uniq ON users (google_sub) WHERE google_sub IS NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS github_sub text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_github_sub_uniq ON users (github_sub) WHERE github_sub IS NOT NULL;
 
 -- Notifications that point somewhere other than a post (a room, a profile).
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS link text;

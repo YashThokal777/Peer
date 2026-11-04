@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib.js';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../app-context.jsx';
+import { PROVIDER_LABEL, PROVIDER_ORDER, ProviderMark } from '../components/ui.jsx';
 
 export default function LoginPage() {
   const { user, signIn } = useAuth();
@@ -12,13 +13,16 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const next = params.get('next') || '/';
-  const [linkedin, setLinkedin] = useState(false);
-  useEffect(() => { api('/auth/providers').then((d) => setLinkedin(!!d.linkedin)).catch(() => {}); }, []);
+  const [providers, setProviders] = useState([]);
+  useEffect(() => {
+    api('/auth/providers').then((d) => setProviders(PROVIDER_ORDER.filter((n) => d[n]))).catch(() => {});
+  }, []);
 
-  async function withLinkedIn() {
+  async function withProvider(name) {
     setBusy(true);
+    setError('');
     try {
-      const r = await api('/auth/linkedin/start', { method: 'POST', body: { next } });
+      const r = await api(`/auth/${name}/start`, { method: 'POST', body: { next } });
       location.assign(r.url);
     } catch (err) {
       setError(err.message);
@@ -49,11 +53,15 @@ export default function LoginPage() {
       <form className="surface auth-card" onSubmit={submit}>
         <h1>{mode === 'login' ? 'Welcome back' : 'Join Peer'}</h1>
         <p>{mode === 'login' ? 'Sign in to post in rooms and comment on resumes and decks.' : 'Get comments pinned to the exact line of your resume or deck.'}</p>
-        {linkedin && (
+        {providers.length > 0 && (
           <>
-            <button type="button" className="btn block li-btn" disabled={busy} onClick={withLinkedIn}>
-              <span className="li-mark" aria-hidden="true">in</span> Continue with LinkedIn
-            </button>
+            <div className="provider-list">
+              {providers.map((name) => (
+                <button key={name} type="button" className="btn block provider-btn" disabled={busy} onClick={() => withProvider(name)}>
+                  <ProviderMark name={name} /> Continue with {PROVIDER_LABEL[name]}
+                </button>
+              ))}
+            </div>
             <div className="or" aria-hidden="true"><span>or</span></div>
           </>
         )}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, ToastProvider, useAuth, useConnection } from './app-context.jsx';
@@ -11,8 +11,11 @@ import LoginPage from './pages/LoginPage.jsx';
 import NewsPage from './pages/NewsPage.jsx';
 import ReviewQueuePage from './pages/ReviewQueuePage.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
-import LinkedInCallback from './pages/LinkedInCallback.jsx';
+import OAuthCallback from './pages/OAuthCallback.jsx';
 import './styles.css';
+
+// three.js is big; only people who open the landing page download it.
+const Landing = lazy(() => import('./landing/Landing.jsx'));
 
 function Header() {
   const { user, signOut } = useAuth();
@@ -20,8 +23,8 @@ function Header() {
   const loc = useLocation();
   return (
     <header className="topbar">
-      <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true" />Peer</Link>
-      <nav><NavLink to="/" end>Rooms</NavLink><NavLink to="/review">Review</NavLink><NavLink to="/news">News</NavLink></nav>
+      <Link to="/rooms" className="brand"><span className="brand-mark" aria-hidden="true" />Peer</Link>
+      <nav><NavLink to="/rooms">Rooms</NavLink><NavLink to="/review">Review</NavLink><NavLink to="/news">News</NavLink></nav>
       <div className="topbar-right">
         {/* Quiet when healthy; only speak up when live updates are paused. */}
         {!connected && <span className="offline" role="status">Reconnecting… changes will sync when you’re back</span>}
@@ -61,24 +64,34 @@ class ErrorBoundary extends React.Component {
 }
 
 function App() {
-  const { ready } = useAuth();
+  const { ready, user } = useAuth();
   const loc = useLocation();
   if (!ready) return <div className="boot"><span className="spinner" /></div>;
+  // Signed-out visitors see the landing page at "/"; /welcome always shows it.
+  const landing = loc.pathname === '/welcome' || (loc.pathname === '/' && !user);
+  if (landing) {
+    return (
+      <ErrorBoundary key="landing">
+        <Suspense fallback={<div className="boot dark"><span className="spinner" /></div>}><Landing /></Suspense>
+      </ErrorBoundary>
+    );
+  }
   return (
     <>
       <Header />
       <main className={loc.pathname === '/news' ? 'full' : undefined}>
         <ErrorBoundary key={loc.pathname}>
           <Routes>
-            <Route path="/" element={<RoomsPage />} />
+            <Route path="/" element={<Navigate to="/rooms" replace />} />
+            <Route path="/rooms" element={<RoomsPage />} />
             <Route path="/r/:slug" element={<RoomPage />} />
             <Route path="/p/:id" element={<PostPage />} />
             <Route path="/news" element={<NewsPage />} />
             <Route path="/review" element={<ReviewQueuePage />} />
             <Route path="/u/:id" element={<ProfilePage />} />
-            <Route path="/auth/linkedin" element={<LinkedInCallback />} />
+            <Route path="/auth/:provider" element={<OAuthCallback />} />
             <Route path="/login" element={<LoginPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Routes>
         </ErrorBoundary>
       </main>

@@ -1,10 +1,10 @@
 // Public reviewer profile: level, karma, what their reviews led to, and a
-// link they can share on LinkedIn. The owner can edit it and connect LinkedIn.
+// link they can share on LinkedIn. The owner can edit it and connect LinkedIn, Google or GitHub.
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, timeAgo } from '../lib.js';
 import { useAuth, useToast } from '../app-context.jsx';
-import { ASSET_LABEL, Avatar, LevelBadge, LinkedInMark, Spinner } from '../components/ui.jsx';
+import { ASSET_LABEL, Avatar, LevelBadge, LinkedInMark, PROVIDER_LABEL, PROVIDER_ORDER, ProviderMark, Spinner } from '../components/ui.jsx';
 import { LEVELS, levelOf } from '../levels.js';
 
 export default function ProfilePage() {
@@ -40,18 +40,23 @@ export default function ProfilePage() {
     ? `I've reviewed ${stats.reviews} resumes on Peer, and ${stats.interviews + stats.offers} of the people I helped got interviews or offers.`
     : `I review resumes on Peer. ${stats.reviews} reviewed so far.`;
 
-  async function connectLinkedIn() {
+  async function connect(name) {
     try {
-      const r = await api('/auth/linkedin/start', { method: 'POST', body: { link: true, next: `/u/${p.id}` } });
+      const r = await api(`/auth/${name}/start`, { method: 'POST', body: { link: true, next: `/u/${p.id}` } });
       location.assign(r.url);
     } catch (e) { toast(e.message); }
   }
-  async function disconnect() {
+  async function disconnect(name) {
     try {
-      const r = await api('/auth/linkedin', { method: 'DELETE' });
+      const r = await api(`/auth/${name}`, { method: 'DELETE' });
       setUser(r.user); load();
+      toast(`${PROVIDER_LABEL[name]} disconnected.`, 'ok');
     } catch (e) { toast(e.message); }
   }
+  const signIns = PROVIDER_ORDER.filter((n) => providers[n]);
+  const connected = user?.connected || {};
+  // Keep at least one way in: a password or another connected account.
+  const canDisconnect = (name) => user?.has_password || PROVIDER_ORDER.some((n) => n !== name && connected[n]);
   async function copy() {
     try { await navigator.clipboard.writeText(profileUrl); toast('Profile link copied.', 'ok'); } catch { toast('Couldn’t copy. The link is in the address bar.'); }
   }
@@ -127,20 +132,27 @@ export default function ProfilePage() {
         )}
       </section>
 
-      {mine && providers.linkedin && (
+      {mine && signIns.length > 0 && (
         <section className="list-section">
-          <h2>LinkedIn</h2>
-          {p.linkedin_verified ? (
-            <div className="row wrap">
-              <p className="grow meta">Connected. Your name shows the <LinkedInMark /> mark so people know you’re real.</p>
-              {user.has_password && <button type="button" className="btn quiet sm" onClick={disconnect}>Disconnect</button>}
-            </div>
-          ) : (
-            <div className="row wrap">
-              <p className="grow meta">Connect LinkedIn to show people you’re a real reviewer. Peer only gets your name and email.</p>
-              <button type="button" className="btn sm" onClick={connectLinkedIn}>Connect LinkedIn</button>
-            </div>
-          )}
+          <h2>Sign-in methods</h2>
+          <p className="meta">Connect more than one so you can still get in if one stops working. Peer only gets your name and email.</p>
+          <ul className="signin-list">
+            {signIns.map((name) => (
+              <li key={name} className="row wrap">
+                <ProviderMark name={name} />
+                <p className="grow">
+                  <b>{PROVIDER_LABEL[name]}</b>
+                  <span className="meta">
+                    {connected[name] ? ' · Connected' : ' · Not connected'}
+                    {name === 'linkedin' && connected[name] && <> · your name shows the <LinkedInMark /> mark</>}
+                  </span>
+                </p>
+                {connected[name]
+                  ? canDisconnect(name) && <button type="button" className="btn quiet sm" onClick={() => disconnect(name)}>Disconnect</button>
+                  : <button type="button" className="btn sm" onClick={() => connect(name)}>Connect</button>}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
     </div>

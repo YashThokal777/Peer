@@ -25,9 +25,13 @@ export const config = {
   clientDist: path.resolve(root, '..', 'client', 'dist'),
   // Where people open Peer in the browser. OAuth redirects come back here.
   publicUrl: (process.env.PUBLIC_URL || (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0]).replace(/\/$/, ''),
-  linkedin: {
-    clientId: process.env.LINKEDIN_CLIENT_ID || '',
-    clientSecret: process.env.LINKEDIN_CLIENT_SECRET || '',
-    redirectUri: process.env.LINKEDIN_REDIRECT_URI || '',
-  },
+  // Social sign-in. Each provider is on only when both its id and secret are set.
+  oauth: Object.fromEntries(['linkedin', 'google', 'github'].map((name) => {
+    const k = name.toUpperCase();
+    return [name, {
+      clientId: process.env[`${k}_CLIENT_ID`] || '',
+      clientSecret: process.env[`${k}_CLIENT_SECRET`] || '',
+      redirectUri: process.env[`${k}_REDIRECT_URI`] || '',
+    }];
+  })),
 };

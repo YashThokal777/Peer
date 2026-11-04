@@ -140,7 +140,7 @@ export default function PostPage() {
   }, []);
 
   if (state.status === 'loading') return <div className="center pad"><Spinner /></div>;
-  if (state.status === 'deleted') return <div className="empty-state"><h2>This post was deleted</h2><Link className="btn primary" to="/">Back to rooms</Link></div>;
+  if (state.status === 'deleted') return <div className="empty-state"><h2>This post was deleted</h2><Link className="btn primary" to="/rooms">Back to rooms</Link></div>;
   if (state.status === 'error') return <div className="empty-state"><h2>Couldn’t load this post</h2><p className="muted">{state.error}</p><button className="btn primary" onClick={reload}>Try again</button></div>;
 
   const { post, room, presence } = state;

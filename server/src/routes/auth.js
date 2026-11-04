@@ -5,7 +5,7 @@ import { db } from '../db.js';
 import { ah, bad, str, HttpError } from '../http.js';
 import { publicUser, requireAuth, signToken } from '../auth.js';
 import { config } from '../config.js';
-import { finish, linkedinEnabled, startUrl } from '../linkedin.js';
+import { enabledProviders, finish, getProvider, providerEnabled, providerNames, startUrl } from '../oauth.js';
 
 const r = Router();
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
@@ -39,54 +39,72 @@ r.post('/login', limiter, ah(async (req, res) => {
 
 r.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
 
-// ---------- Sign in with LinkedIn ----------
-r.get('/providers', (_req, res) => res.json({ linkedin: linkedinEnabled() }));
+// ---------- Sign in with LinkedIn, Google or GitHub ----------
+r.get('/providers', (_req, res) => res.json(enabledProviders()));
 
-// Returns the LinkedIn URL to open. With `link: true` (signed in), the account
+// Look up the provider named in the path, or stop with a 404.
+function provider(req) {
+  const name = req.params.provider;
+  if (!getProvider(name)) throw new HttpError(404, 'Not found');
+  if (!providerEnabled(name)) throw new HttpError(404, `${getProvider(name).label} sign-in isn’t set up on this server`);
+  return { name, ...getProvider(name) };
+}
+
+// Returns the provider URL to open. With `link: true` (signed in), the account
 // is connected to the current user instead of signing in.
-r.post('/linkedin/start', limiter, (req, res) => {
-  if (!linkedinEnabled()) throw new HttpError(404, 'LinkedIn sign-in isn’t set up on this server');
+r.post('/:provider/start', limiter, (req, res) => {
+  const p = provider(req);
   if (req.body?.link && !req.user) throw new HttpError(401, 'Please sign in');
-  res.json({ url: startUrl(res, { next: req.body?.next, linkUserId: req.body?.link ? req.user.id : null }) });
+  res.json({ url: startUrl(p.name, res, { next: req.body?.next, linkUserId: req.body?.link ? req.user.id : null }) });
 });
 
-const backToApp = (res, params) => res.redirect(`${config.publicUrl}/auth/linkedin#${new URLSearchParams(params)}`);
+const backToApp = (res, name, params) => res.redirect(`${config.publicUrl}/auth/${name}#${new URLSearchParams(params)}`);
 
-r.get('/linkedin/callback', limiter, async (req, res) => {
-  if (!linkedinEnabled()) return backToApp(res, { error: 'LinkedIn sign-in isn’t set up on this server' });
+r.get('/:provider/callback', limiter, async (req, res) => {
+  const name = req.params.provider;
+  if (!getProvider(name)) return res.status(404).json({ error: 'Not found' });
+  if (!providerEnabled(name)) return backToApp(res, name, { error: `${getProvider(name).label} sign-in isn’t set up on this server` });
+  const { label, column } = getProvider(name);
   try {
-    const { next, linkUserId, profile } = await finish(req, res);
-    const owner = await db.one('SELECT id FROM users WHERE linkedin_sub = $1', [profile.sub]);
+    const { next, linkUserId, profile } = await finish(name, req, res);
+    const owner = await db.one(`SELECT id FROM users WHERE ${column} = $1`, [profile.sub]);
 
     if (linkUserId) {
-      if (owner && owner.id !== linkUserId) return backToApp(res, { error: 'That LinkedIn account is already connected to another Peer account.', next });
-      await db.query('UPDATE users SET linkedin_sub = $2 WHERE id = $1', [linkUserId, profile.sub]);
-      return backToApp(res, { linked: '1', next });
+      if (owner && owner.id !== linkUserId) return backToApp(res, name, { error: `That ${label} account is already connected to another Peer account.`, next });
+      await db.query(`UPDATE users SET ${column} = $2 WHERE id = $1`, [linkUserId, profile.sub]);
+      return backToApp(res, name, { linked: '1', next });
     }
 
     let user = owner && await db.one('SELECT * FROM users WHERE id = $1', [owner.id]);
     if (!user) {
-      // Never attach LinkedIn to an existing account by email alone: anyone can
-      // register an email here without proving they own it.
+      // Never attach a provider to an existing account by email alone: anyone can
+      // register an email here without proving they own it, and would keep their
+      // password access to the account afterwards.
       if (profile.email && await db.one('SELECT 1 AS x FROM users WHERE email = $1', [profile.email])) {
-        return backToApp(res, { error: 'An account with this email already exists. Sign in with your password, then connect LinkedIn from your profile.', next });
+        return backToApp(res, name, { error: `An account with this email already exists. Sign in with your password or the way you signed up, then connect ${label} from your profile.`, next });
       }
       user = await db.one(
-        `INSERT INTO users (name, email, linkedin_sub) VALUES ($1, $2, $3) RETURNING *`,
-        [profile.name, profile.email || `linkedin-${profile.sub}@users.peer.local`, profile.sub],
+        `INSERT INTO users (name, email, avatar_url, ${column}) VALUES ($1, $2, $3, $4) RETURNING *`,
+        [profile.name, profile.email || `${name}-${profile.sub}@users.peer.local`, profile.picture, profile.sub],
       );
     }
-    return backToApp(res, { token: signToken(user), next });
+    return backToApp(res, name, { token: signToken(user), next });
   } catch (err) {
-    if (!err.userFacing) console.error('[linkedin]', err.message);
-    return backToApp(res, { error: err.userFacing ? err.message : 'LinkedIn sign-in failed. Try again.' });
+    if (!err.userFacing) console.error(`[oauth:${name}]`, err.message);
+    return backToApp(res, name, { error: err.userFacing ? err.message : `${label} sign-in failed. Try again.` });
   }
 });
 
-// Disconnect. Only allowed when the account also has a password, so nobody locks themselves out.
-r.delete('/linkedin', requireAuth, ah(async (req, res) => {
-  if (!req.user.password_hash) throw bad('Set a password before disconnecting LinkedIn, or you won’t be able to sign in');
-  const user = await db.one('UPDATE users SET linkedin_sub = NULL WHERE id = $1 RETURNING *', [req.user.id]);
+// Disconnect. Only allowed when the account keeps another way in, so nobody locks themselves out.
+r.delete('/:provider', requireAuth, ah(async (req, res) => {
+  const name = req.params.provider;
+  const p = getProvider(name);
+  if (!p) throw new HttpError(404, 'Not found');
+  const others = providerNames.filter((n) => n !== name && req.user[getProvider(n).column]);
+  if (!req.user.password_hash && others.length === 0) {
+    throw bad(`Set a password or connect another sign-in before disconnecting ${p.label}, or you won’t be able to sign in`);
+  }
+  const user = await db.one(`UPDATE users SET ${p.column} = NULL WHERE id = $1 RETURNING *`, [req.user.id]);
   res.json({ user: publicUser(user) });
 }));
 

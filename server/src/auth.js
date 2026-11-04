@@ -12,6 +12,7 @@ export const publicUser = (u) => u && {
   reputation: u.reputation ?? 0, level: levelOf(u.reputation ?? 0).id, news_categories: u.news_categories ?? [],
   headline: u.headline ?? null, linkedin_url: u.linkedin_url ?? null, review_roles: u.review_roles ?? [],
   linkedin_verified: !!u.linkedin_sub, has_password: !!u.password_hash,
+  connected: { linkedin: !!u.linkedin_sub, google: !!u.google_sub, github: !!u.github_sub },
 };
 
 export const signToken = (user) =>

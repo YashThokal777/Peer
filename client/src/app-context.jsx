@@ -26,7 +26,7 @@ export function AuthProvider({ children }) {
     reconnectSocket();
   }, []);
 
-  // Used after LinkedIn sign-in (token in hand).
+  // Used after LinkedIn, Google or GitHub sign-in (token in hand).
   const acceptToken = useCallback(async (token) => {
     setToken(token);
     const d = await api('/auth/me');
