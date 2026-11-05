@@ -207,3 +207,12 @@ CREATE TABLE IF NOT EXISTS event_rsvps (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (event_id, user_id)
 );
+
+-- Uploaded files, when UPLOAD_STORAGE is 'db' (the default with DATABASE_URL and no S3 bucket).
+CREATE TABLE IF NOT EXISTS uploads (
+  name       text PRIMARY KEY,
+  mime       text NOT NULL,
+  size       integer NOT NULL,
+  data       bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

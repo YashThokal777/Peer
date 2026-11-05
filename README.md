@@ -31,7 +31,7 @@ Peer is a place to get line-by-line feedback on your resume or pitch deck. Uploa
 | Client | React 18, Vite, React Router, pdf.js, pdf-lib, Socket.io client, three.js, Lenis |
 | Server | Node 22, Express, Socket.io, JWT auth (bcrypt), Helmet, rate limiting, Multer |
 | Data | PostgreSQL (Neon) in production; embedded PGlite for zero-setup development and the tests |
-| Files | Cloudflare R2 or any S3-compatible bucket, with local disk as a fallback |
+| Files | Postgres by default (free, survives redeploys), or Cloudflare R2 / any S3-compatible bucket; local disk in development |
 | AI | Groq (`openai/gpt-oss-120b`, free tier) with pdf.js text and Tesseract.js OCR in the browser; Anthropic Claude via the official SDK as the paid option |
 | Ops | Render (web service), GitHub Actions (tests and build on every push), n8n (optional news pipeline) |
 
@@ -43,7 +43,7 @@ flowchart LR
   API -- "broadcasts committed changes" --> WS[Socket.io]
   WS -- "presence, cursors, live updates" --> B
   API --> DB[(PostgreSQL / PGlite)]
-  API --> S3[(R2 / S3 bucket)]
+  API --> S3[(Uploads: Postgres or S3 bucket)]
   API --> AI[Groq or Claude API]
   API --> OAuth[Google / GitHub OAuth]
   N8N[n8n / RSS + HN ingest] -- "POST /api/posts (x-api-key)" --> API
@@ -51,7 +51,7 @@ flowchart LR
 
 - **REST is the source of truth for writes.** Every change is validated and runs in a transaction. Socket.io only broadcasts the committed result, plus short-lived signals (presence, cursors, typing) that are never stored.
 - **One service in production.** Express serves the API, the WebSocket and the built React app, so there is no cross-origin setup.
-- **Uploads go through the server.** The browser always loads `/uploads/<name>` from Peer, which streams from the bucket. The bucket stays private, and pdf.js never needs cross-origin access.
+- **Uploads go through the server.** The browser always loads `/uploads/<name>` from Peer, which reads it from the database or the bucket. Storage stays private, and pdf.js never needs cross-origin access.
 
 ## Reliability decisions
 
@@ -64,7 +64,8 @@ flowchart LR
 | n8n reruns or retries | `UNIQUE (room_id, source_url)` makes ingestion idempotent. Duplicates return `200 {duplicate: true}`. |
 | Feed pages shift as new posts arrive | Keyset pagination on `(created_at, id)`, with the cursor holding Postgres' full-precision timestamp. |
 | Fake or hostile uploads | The server checks the MIME type and the file's magic bytes, caps files at 10 MB, uses random names, and only serves names it generated. |
-| Uploads lost on redeploy | Files go to an S3-compatible bucket when `S3_BUCKET` is set. A failed post removes anything it already stored. |
+| Uploads lost on redeploy | With `DATABASE_URL` set, files are stored in Postgres (or in a bucket when `S3_BUCKET` is set), never on the host's disk. A failed post removes anything it already stored. |
+| Running out of free storage | In database mode, new uploads pause with a clear message once files reach `UPLOAD_DB_MAX_MB` (350 MB by default), so Neon's 0.5 GB free plan never fills up with files. |
 | Pin + first comment half-written | Created in one transaction, so no orphaned pins. |
 | Two dev servers on one embedded DB | A PID lock file refuses the second process, because sharing the directory corrupts PGlite. |
 
@@ -117,22 +118,20 @@ Environment variables (see `server/.env.example`):
 - `CLIENT_ORIGIN` and `PUBLIC_URL`: the site's address, such as `https://peer-077a.onrender.com`.
 - Optional: `GOOGLE_*`, `GITHUB_*` and `LINKEDIN_*` for social sign-in, and `GROQ_API_KEY` (free) or `ANTHROPIC_API_KEY` for AI rewrites.
 
-### Keeping uploads (Cloudflare R2)
+### Where uploads are kept
 
-Without a bucket, uploads are saved to local disk, which Render's free plan wipes on every restart and deploy. To keep them:
+With `DATABASE_URL` set (Render + Neon), uploads are stored in an `uploads` table in Postgres. That needs no extra account or card and survives restarts and redeploys. Neon's free plan has 0.5 GB in total, so Peer stops taking new files once they reach `UPLOAD_DB_MAX_MB` (default 350) and tells the uploader storage is full. A typical resume PDF is 100–500 KB, so that's roughly a thousand or more uploads.
 
-1. In the Cloudflare dashboard, open **R2** and create a bucket, for example `peer-uploads`. Leave public access off.
-2. Under **R2 → Manage API tokens**, create a token with **Object Read & Write** on that bucket. Copy the access key ID, the secret access key and the S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`).
-3. Set these on the server and redeploy:
+For more room, move to a bucket (Cloudflare R2, AWS S3, MinIO). Set these and redeploy:
 
-   ```
-   S3_BUCKET=peer-uploads
-   S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
-   S3_ACCESS_KEY_ID=...
-   S3_SECRET_ACCESS_KEY=...
-   ```
+```
+S3_BUCKET=peer-uploads
+S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com   # leave out for AWS and set S3_REGION
+S3_ACCESS_KEY_ID=...
+S3_SECRET_ACCESS_KEY=...
+```
 
-AWS S3 works the same way: set `S3_REGION` and leave out `S3_ENDPOINT`. For MinIO, also set `S3_FORCE_PATH_STYLE=true`. The server's start-up log says `uploads: s3` or `uploads: disk`.
+Files already in the database aren't copied to the bucket. `UPLOAD_STORAGE=db|s3|disk` overrides the automatic choice, and for MinIO also set `S3_FORCE_PATH_STYLE=true`. The server's start-up log says which one is in use (`uploads: db`, `s3` or `disk`).
 
 ## n8n
 
