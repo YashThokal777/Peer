@@ -1,44 +1,57 @@
 # Peer
 
-Community rooms for developers and founders, plus a Figma-style feedback tool:
-upload a resume or pitch deck, and reviewers drop pins anywhere on it and
-discuss each spot in a thread, live.
+[![CI](https://github.com/YashThokal777/Peer/actions/workflows/ci.yml/badge.svg)](https://github.com/YashThokal777/Peer/actions/workflows/ci.yml)
 
-## Run it locally
+**Live: [peer-077a.onrender.com](https://peer-077a.onrender.com)** (free hosting, so the first visit after a quiet spell takes about 50 seconds to wake up)
 
-Needs Node 20+. No database setup: without `DATABASE_URL` the server uses an
-embedded Postgres (PGlite) stored in `server/data/`.
+Peer is a place to get line-by-line feedback on your resume or pitch deck. Upload a PDF, and reviewers drop pins on the exact line they mean and discuss each one in a thread, live, like comments in Figma. Around that sit community rooms, a swipeable AI and tech news reader, and a karma system that credits reviewers when the people they helped land interviews.
 
-```bash
-npm run install:all
-npm run dev            # API on :4000, web on http://localhost:5173
-```
+![Peer landing page](docs/screenshots/landing.png)
 
-Two demo accounts are seeded in development (see `server/src/seed.js`). Sign in
-as one in a normal window and the other in a private window to try live
-collaboration: presence, cursors, pins, replies and votes sync instantly.
+| Pinned review on a resume | News reader |
+| --- | --- |
+| ![A resume with five numbered pins and their comment threads](docs/screenshots/review.png) | ![The AI and tech news reader](docs/screenshots/news.png) |
 
-The server fills the AI / Tech News room by itself: it ingests news 3 seconds after it starts and again every 30 minutes. To run an ingest right now:
+## What I built
 
-```bash
-npm --prefix server run ingest:news
-```
+- **Pinned, threaded feedback on PDFs and images.** Pins are stored as fractions of the page, so they land on the same word at any screen size. Comments can be tagged (Impact, Typo, Formatting, Too long, Strong point), resolved and reopened.
+- **Real-time collaboration.** Socket.io carries presence, live cursors, typing indicators and every new pin, reply and vote. It recovers missed events after short network drops.
+- **Versioned documents.** v2 and v3 link back to earlier versions with a side-by-side compare. Reviewers are notified, and open comments carry over with **Mark fixed**.
+- **A reason for reviewers to come back.** Karma for fixed and upvoted comments, levels, public reviewer profiles, a review queue matched to each reviewer's roles, and "I got an interview" credits.
+- **AI rewrite suggestions, free by default.** The browser reads the words under a pin (from the PDF's text layer, or by OCR for images), sends only that text and the comment to Groq, and posts the rewrite as a reply people can vote on. A number guard swaps any made-up metric for a placeholder. Claude, which reads a page image instead, is the paid option.
+- **Privacy before posting.** Peer finds the name, email, phone and links on the page, then rebuilds the PDF from page images so hidden text is really gone.
+- **A news reader.** Pulls from about 40 RSS feeds and Hacker News, removes duplicates, sorts stories into ten topics, and ranks them toward each reader's picks.
+- **Sign-in with email, Google or GitHub**, with login-CSRF protection and no account takeover by matching email.
+- **A scroll-driven landing page** in three.js and Lenis.
+
+## Tech stack
+
+| Layer | Choices |
+| --- | --- |
+| Client | React 18, Vite, React Router, pdf.js, pdf-lib, Socket.io client, three.js, Lenis |
+| Server | Node 22, Express, Socket.io, JWT auth (bcrypt), Helmet, rate limiting, Multer |
+| Data | PostgreSQL (Neon) in production; embedded PGlite for zero-setup development and the tests |
+| Files | Cloudflare R2 or any S3-compatible bucket, with local disk as a fallback |
+| AI | Groq (`openai/gpt-oss-120b`, free tier) with pdf.js text and Tesseract.js OCR in the browser; Anthropic Claude via the official SDK as the paid option |
+| Ops | Render (web service), GitHub Actions (tests and build on every push), n8n (optional news pipeline) |
 
 ## Architecture
 
-```
-React (Vite)  ── REST (JWT) ──▶  Express  ──▶  Postgres / PGlite
-     ▲                              │
-     └──── Socket.io (broadcasts) ◀─┘
-n8n ── POST /api/posts (x-api-key) ──▶ Express
+```mermaid
+flowchart LR
+  B[React app] -- "REST + JWT" --> API[Express API]
+  API -- "broadcasts committed changes" --> WS[Socket.io]
+  WS -- "presence, cursors, live updates" --> B
+  API --> DB[(PostgreSQL / PGlite)]
+  API --> S3[(R2 / S3 bucket)]
+  API --> AI[Groq or Claude API]
+  API --> OAuth[Google / GitHub OAuth]
+  N8N[n8n / RSS + HN ingest] -- "POST /api/posts (x-api-key)" --> API
 ```
 
-- **REST is the source of truth for writes.** Every mutation is validated and runs
-  in a transaction; Socket.io only broadcasts the committed result, plus
-  ephemeral signals (presence, cursors, typing) that are never stored.
-- **Pins use normalised coordinates** (`x`, `y` in 0..1 of the rendered page, plus
-  `page` for multi-page PDFs), so they land on the same spot at any screen size.
-  PDFs are rendered client-side with pdf.js.
+- **REST is the source of truth for writes.** Every change is validated and runs in a transaction. Socket.io only broadcasts the committed result, plus short-lived signals (presence, cursors, typing) that are never stored.
+- **One service in production.** Express serves the API, the WebSocket and the built React app, so there is no cross-origin setup.
+- **Uploads go through the server.** The browser always loads `/uploads/<name>` from Peer, which streams from the bucket. The bucket stays private, and pdf.js never needs cross-origin access.
 
 ## Reliability decisions
 
@@ -50,36 +63,80 @@ n8n ── POST /api/posts (x-api-key) ──▶ Express
 | The network drops | Socket.io connection-state recovery replays missed events after short gaps. Otherwise the client rejoins and refetches. The header shows Live or Reconnecting. |
 | n8n reruns or retries | `UNIQUE (room_id, source_url)` makes ingestion idempotent. Duplicates return `200 {duplicate: true}`. |
 | Feed pages shift as new posts arrive | Keyset pagination on `(created_at, id)`, with the cursor holding Postgres' full-precision timestamp. |
-| Fake uploads | The server checks MIME type and magic bytes, has a 10 MB limit, and uses random filenames. |
+| Fake or hostile uploads | The server checks the MIME type and the file's magic bytes, caps files at 10 MB, uses random names, and only serves names it generated. |
+| Uploads lost on redeploy | Files go to an S3-compatible bucket when `S3_BUCKET` is set. A failed post removes anything it already stored. |
 | Pin + first comment half-written | Created in one transaction, so no orphaned pins. |
 | Two dev servers on one embedded DB | A PID lock file refuses the second process, because sharing the directory corrupts PGlite. |
 
-## n8n
+## Tests
 
-Import `n8n/peer-news-workflow.json`. Set the env vars `PEER_URL` and
-`PEER_INGEST_API_KEY` (matching the server's `INGEST_API_KEY`). It runs every
-2 hours: Hacker News, then Inshorts-style summaries, then `POST /api/posts`.
-HTTP nodes retry 3 times.
+```bash
+npm test
+```
+
+34 API tests run against the real Express app with an in-memory Postgres (PGlite), in about 10 seconds. No services or keys needed. They cover:
+
+- **Auth:** sign-up, sign-in, duplicate emails, password rules, bot accounts, rate limiting.
+- **Google and GitHub sign-in** against a fake provider: account creation, login CSRF, state replay across providers, open redirects, account takeover by email, connecting and disconnecting.
+- **Posts and comments:** permissions, idempotent votes, replies, reputation.
+- **Uploads:** magic-byte checks, versions, path traversal, file cleanup, and the S3 path against a fake bucket.
+
+GitHub Actions runs the tests and the client build on every push and pull request.
+
+## Run it locally
+
+Needs Node 22+. No database setup: without `DATABASE_URL` the server uses an embedded Postgres (PGlite) stored in `server/data/`.
+
+```bash
+npm run install:all
+npm run dev            # API on :4000, web on http://localhost:5173
+```
+
+Two demo accounts are seeded in development (see `server/src/seed.js`). Sign in as one in a normal window and the other in a private window to try live collaboration: presence, cursors, pins, replies and votes sync instantly.
+
+The server fills the AI / Tech News room by itself: it ingests news 3 seconds after it starts and again every 30 minutes. To run an ingest right now:
+
+```bash
+npm --prefix server run ingest:news
+```
 
 ## Deploy
 
-- **Backend** (Render or Railway): set `DATABASE_URL` (managed Postgres),
-  `DATABASE_SSL=true`, `JWT_SECRET`, `INGEST_API_KEY`, `CLIENT_ORIGIN`. Use
-  real Postgres in production, because PGlite is single-process.
-- **Uploads** go to local disk (`UPLOAD_DIR`). On hosts with ephemeral disks,
-  mount a persistent volume or move to S3/R2 (the only change is in `routes/posts.js`).
-- **Frontend**: `npm run build`. Either the Express server serves `client/dist`
-  (one service), or deploy `client/` to Vercel with rewrites for `/api`,
-  `/uploads` and `/socket.io` to the backend.
+The live site runs as one Render web service with a Neon Postgres database.
 
-## Scope status
+| Setting | Value |
+| --- | --- |
+| Build command | `npm --prefix server install && npm --prefix client install --include=dev && npm --prefix client run build` |
+| Start command | `npm --prefix server start` |
+| Health check | `/api/health` |
 
-- Done: auth, rooms (create, join, leave, members), live feed with infinite
-  scroll, discussion threads, resume + pitch-deck (PDF) feedback with pins,
-  threaded replies, upvotes, resolve or reopen, presence, live cursors, typing
-  indicators, news ingest script and n8n workflow.
-- Not built: landing-page screenshots (Puppeteer) and LinkedIn asset type,
-  per the "add last, drop first" plan.
+Environment variables (see `server/.env.example`):
+
+- `NODE_ENV=production`, `DATABASE_URL` and `DATABASE_SSL=true`. Use real Postgres in production, because PGlite is single-process.
+- `JWT_SECRET` and `INGEST_API_KEY`: long random strings. The server refuses to start in production without `JWT_SECRET`.
+- `CLIENT_ORIGIN` and `PUBLIC_URL`: the site's address, such as `https://peer-077a.onrender.com`.
+- Optional: `GOOGLE_*`, `GITHUB_*` and `LINKEDIN_*` for social sign-in, and `GROQ_API_KEY` (free) or `ANTHROPIC_API_KEY` for AI rewrites.
+
+### Keeping uploads (Cloudflare R2)
+
+Without a bucket, uploads are saved to local disk, which Render's free plan wipes on every restart and deploy. To keep them:
+
+1. In the Cloudflare dashboard, open **R2** and create a bucket, for example `peer-uploads`. Leave public access off.
+2. Under **R2 → Manage API tokens**, create a token with **Object Read & Write** on that bucket. Copy the access key ID, the secret access key and the S3 endpoint (`https://<account-id>.r2.cloudflarestorage.com`).
+3. Set these on the server and redeploy:
+
+   ```
+   S3_BUCKET=peer-uploads
+   S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+   S3_ACCESS_KEY_ID=...
+   S3_SECRET_ACCESS_KEY=...
+   ```
+
+AWS S3 works the same way: set `S3_REGION` and leave out `S3_ENDPOINT`. For MinIO, also set `S3_FORCE_PATH_STYLE=true`. The server's start-up log says `uploads: s3` or `uploads: disk`.
+
+## n8n
+
+Import `n8n/peer-news-workflow.json`. Set the env vars `PEER_URL` and `PEER_INGEST_API_KEY` (matching the server's `INGEST_API_KEY`). It runs every 2 hours: Hacker News, then short summaries, then `POST /api/posts`. HTTP nodes retry 3 times.
 
 ## Resume reviews
 
@@ -95,11 +152,13 @@ Feedback posts in a roast room get a set of review tools on top of pinned commen
 - **Hide personal details.** Before posting, Peer marks the name, email, phone and profile links. You can drag to hide more or click a box to keep it. PDFs are rebuilt from page images, so the hidden text is gone from the file and not just covered.
 - **Karma.** See [Keeping reviewers coming back](#keeping-reviewers-coming-back).
 - **Download feedback.** Builds a PDF of the document with the numbered pins drawn on it, followed by every thread and the scorecard.
-- **Suggest a rewrite (AI).** On an open thread, Peer sends a crop of the page around the pin and the comment to Claude, then posts a rewrite as an "AI suggestion" reply that people can upvote or copy. It never makes up numbers and uses placeholders like `[X%]` instead.
+- **Suggest a rewrite (AI).** On an open thread, Peer sends the text under the pin (or, with Claude, a crop of the page) and the comment to the AI, then posts a rewrite as an "AI suggestion" reply that people can upvote or copy. It never makes up numbers and uses placeholders like `[X%]` instead.
 
 ### Turning on AI rewrites
 
-Set `ANTHROPIC_API_KEY` in the server's environment and restart it. Without a key the button explains that AI suggestions aren't set up. Requests use `claude-opus-5-5` with low effort and are limited to 6 per minute per user. Server-side fallbacks are on (`server-side-fallback-2026-07-01`, `fallbacks: 'default'`), so if the primary model declines a request, the API retries it on a suitable fallback model. If every model in the chain declines, the button says it couldn't suggest a rewrite. Remove those two fields in `server/src/ai.js` to turn this off.
+**Free (Groq).** Set `GROQ_API_KEY` (from https://console.groq.com/keys) and restart. The browser reads the pinned line and up to six nearby lines: from the PDF's text layer, split at wide gaps so two-column layouts stay apart, or with Tesseract.js OCR for images and flattened PDFs (loaded only when needed). Only that text goes to Groq. The model must use bracketed placeholders for anything it doesn't know, the server replaces any number that isn't in the source with `[X]`, `[X%]` or `[$X]`, pinned text that tries to give the model orders is rejected, and each reply ends with the text Peer read so people can see if the wrong line was picked. The free tier allows about 1,000 requests and 200K tokens a day (roughly 375 suggestions); when that runs out, the button says to try again tomorrow. `GROQ_MODEL` picks another model. `server/scripts/try-rewrite.js` runs 16 sample cases against your key and writes a report.
+
+**Claude.** If `GROQ_API_KEY` isn't set, set `ANTHROPIC_API_KEY` in the server's environment and restart it. With neither key set, the button is hidden. Requests use `claude-opus-5-5` with low effort and are limited to 6 per minute per user. Server-side fallbacks are on (`server-side-fallback-2026-07-01`, `fallbacks: 'default'`), so if the primary model declines a request, the API retries it on a suitable fallback model. If every model in the chain declines, the button says it couldn't suggest a rewrite. Remove those two fields in `server/src/ai.js` to turn this off.
 
 ## News reader
 
@@ -162,7 +221,7 @@ Every name links to a public profile (`/u/<id>`) with level, karma, documents re
 
 In a room, Experts (and the room's creator) can **Schedule** a live review: a name, start time, length and whether it repeats every week. Room members are notified when it's scheduled. People press **I'll be there**, and when it starts everyone who said so gets a "Live now" notification. While it's live the room and the review page show it with a **Join** button. Weekly events roll forward to the next week by themselves. A host can have up to 3 upcoming events.
 
-### Sign in with Google, GitHub or LinkedIn
+## Sign in with Google, GitHub or LinkedIn
 
 Each is optional and off until you set its keys. Every provider's button appears on the sign-in page by itself once its keys are set, and people can connect or disconnect each one under **Sign-in methods** on their own profile.
 

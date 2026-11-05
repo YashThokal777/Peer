@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { classify } from '../news/categories.js';
 import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { config } from '../config.js';
@@ -12,8 +11,10 @@ import rateLimit from 'express-rate-limit';
 import { emitToPost, emitToRoom } from '../realtime.js';
 import { notify, reviewersOf } from '../notify.js';
 import { suggestRewrite } from '../ai.js';
+import { suggestRewriteFromText, textAiEnabled } from '../ai-text.js';
 import { COMMENT_SELECT, POST_SELECT, getComment, getPost } from '../queries.js';
 import { OUTCOME_POINTS } from '../levels.js';
+import { keepUpload, removeUpload } from '../storage.js';
 
 const r = Router();
 
@@ -94,8 +95,15 @@ async function saveUpload(file) {
   if (!file) throw bad('Attach the file you want feedback on');
   const mime = sniff(file.path);
   if (!mime) throw bad('That file does not look like a valid PDF or image');
-  return { imageUrl: `/uploads/${path.basename(file.path)}`, assetMime: mime };
+  return { imageUrl: await keepUpload(file, mime), assetMime: mime };
 }
+
+// After a failed request: drop the temp file and anything already stored.
+const discardUpload = (file) => {
+  if (!file) return;
+  fs.rm(file.path, { force: true }, () => {});
+  removeUpload(file.filename);
+};
 
 // ---------- posts ----------
 // Used by the web app (JWT) and by n8n (x-api-key header).
@@ -165,7 +173,7 @@ r.post('/', maybeUpload, userOrApiKey, ah(async (req, res) => {
     emitToRoom(roomId, 'post:created', { post: { ...result.post, voted: false } });
     res.status(201).json({ post: result.post });
   } catch (err) {
-    if (file) fs.rm(file.path, { force: true }, () => {});
+    discardUpload(file);
     throw err;
   }
 }));
@@ -203,7 +211,7 @@ r.delete('/:id', requireAuth, ah(async (req, res) => {
   if (!post) throw notFound('Post');
   if (post.author_id !== req.user.id) throw forbidden('You can only delete your own posts');
   await db.query('DELETE FROM posts WHERE id = $1', [post.id]);
-  if (post.image_url) fs.rm(path.join(config.uploadDir, path.basename(post.image_url)), { force: true }, () => {});
+  if (post.image_url) removeUpload(post.image_url);
   emitToRoom(post.room_id, 'post:deleted', { postId: post.id });
   emitToPost(post.id, 'post:deleted', { postId: post.id });
   res.json({ ok: true });
@@ -304,7 +312,7 @@ r.post('/:id/versions', requireAuth, upload.single('file'), ah(async (req, res) 
     }).catch((e) => console.error('[notify]', e));
     res.status(201).json({ post });
   } catch (err) {
-    if (file) fs.rm(file.path, { force: true }, () => {});
+    discardUpload(file);
     throw err;
   }
 }));
@@ -397,9 +405,10 @@ r.delete('/:id/outcomes/:kind', requireAuth, ah(async (req, res) => {
   res.json({ outcomes });
 }));
 
-// AI rewrite for one pin: the client sends a crop of the page around the pin.
+// AI rewrite for one pin. The client sends the text near the pin (for Groq)
+// and/or a crop of the page around it (for Claude).
 const aiLimiter = rateLimit({
-  windowMs: 60 * 1000, limit: 6, standardHeaders: true, legacyHeaders: false,
+  windowMs: 60 * 1000, limit: Number(process.env.AI_RATE_LIMIT) || 6, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => req.user?.id || req.ip,
   message: { error: 'That’s a lot of AI suggestions at once. Try again in a minute.' },
 });
@@ -413,13 +422,23 @@ r.post('/:id/pins/:pinId/rewrite', requireAuth, aiLimiter, ah(async (req, res) =
     [pinId, post.id],
   );
   if (!root) throw notFound('Pin');
-  const mediaType = oneOf(req.body.media_type, 'media_type', IMAGE_TYPES);
-  const imageBase64 = String(req.body.image || '').replace(/^data:[^,]+,/, '');
-  if (!imageBase64 || imageBase64.length > 4_000_000 || !/^[A-Za-z0-9+/=]+$/.test(imageBase64)) throw bad('Send the page crop as a base64 image under 3 MB');
+  const ask = { comment: root.text, targetRole: post.target_role, docLabel: docLabel(post) };
 
-  const text = await suggestRewrite({
-    imageBase64, mediaType, comment: root.text, targetRole: post.target_role, docLabel: docLabel(post),
-  });
+  let text;
+  // Free path: the words near the pin (read in the browser), sent to Groq.
+  if (textAiEnabled() && typeof req.body.pinned_text === 'string') {
+    text = await suggestRewriteFromText({
+      ...ask,
+      pinnedText: str(req.body.pinned_text, 'Pinned text', { max: 2000 }),
+      nearbyText: str(req.body.nearby_text, 'Nearby text', { max: 4000, optional: true }),
+    });
+  } else {
+    // Claude path: an image of the page around the pin.
+    const mediaType = oneOf(req.body.media_type, 'media_type', IMAGE_TYPES);
+    const imageBase64 = String(req.body.image || '').replace(/^data:[^,]+,/, '');
+    if (!imageBase64 || imageBase64.length > 4_000_000 || !/^[A-Za-z0-9+/=]+$/.test(imageBase64)) throw bad('Send the page crop as a base64 image under 3 MB');
+    text = await suggestRewrite({ ...ask, imageBase64, mediaType });
+  }
   const ai = await db.one("SELECT id FROM users WHERE email = 'ai@peer.local'");
   const comment = await db.tx(async (t) => {
     const { id } = (await t.query(

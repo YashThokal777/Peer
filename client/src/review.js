@@ -100,15 +100,15 @@ export async function documentText(post) {
 }
 
 // ---------- AI rewrite crop ----------
-/** A horizontal band of the rendered page around the pin, as base64 JPEG. */
-export async function cropAroundPin(pageIndex, y) {
+/** A horizontal band of the rendered page around the pin, plus where the pin sits in it (px). */
+async function cropCanvas(pageIndex, x, y, maxWidth = 1400) {
   const img = document.querySelectorAll('.viewer .page')[pageIndex]?.querySelector('img');
   if (!img || !img.complete) throw new Error('Scroll to that page first so it can be read.');
   const src = await loadImage(img.src);
   const w = src.naturalWidth, h = src.naturalHeight;
   const band = Math.max(h * 0.16, Math.min(h, w * 0.18));
   const top = Math.max(0, Math.min(h - band, y * h - band / 2));
-  const scale = Math.min(1, 1400 / w);
+  const scale = Math.min(1, maxWidth / w);
   const c = document.createElement('canvas');
   c.width = Math.round(w * scale);
   c.height = Math.round(band * scale);
@@ -116,7 +116,116 @@ export async function cropAroundPin(pageIndex, y) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(src, 0, top, w, band, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+  return { canvas: c, pinX: x * c.width, pinY: (y * h - top) * scale };
+}
+
+/** A horizontal band of the rendered page around the pin, as base64 JPEG. */
+export async function cropAroundPin(pageIndex, y) {
+  const { canvas } = await cropCanvas(pageIndex, 0.5, y);
+  return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+}
+
+// ---------- AI rewrite text ----------
+// Pick the line under the pin, plus a couple of lines above and below in the same
+// column. Lines are { text, x0, x1, cy } in one coordinate space with the pin.
+function pickLines(lines, px, py, { lineGap, colPad }) {
+  const usable = lines.filter((l) => l.text.trim().length > 1);
+  if (!usable.length) return null;
+  const score = (l) => {
+    const dx = px < l.x0 - colPad ? l.x0 - px : px > l.x1 + colPad ? px - l.x1 : 0;
+    return Math.abs(l.cy - py) + dx * 0.25;
+  };
+  const best = usable.reduce((a, b) => (score(b) < score(a) ? b : a));
+  if (Math.abs(best.cy - py) > lineGap * 3) return null; // the pin isn't on any text
+  const sameColumn = usable
+    .filter((l) => l !== best && l.x1 > best.x0 - colPad && l.x0 < best.x1 + colPad)
+    .sort((a, b) => a.cy - b.cy);
+  const above = sameColumn.filter((l) => l.cy < best.cy).slice(-2);
+  const below = sameColumn.filter((l) => l.cy > best.cy).slice(0, 2);
+  return {
+    pinnedText: best.text.trim(),
+    nearbyText: [...above, ...below].map((l) => l.text.trim()).join('\n'),
+  };
+}
+
+// Text layer of one PDF page, grouped into lines (split at wide gaps, so two
+// columns stay apart). Coordinates are fractions of the page.
+async function pdfLines(url, pageIndex) {
+  const lib = await pdfjs();
+  const doc = await lib.getDocument(url).promise;
+  try {
+    const page = await doc.getPage(pageIndex + 1);
+    const vp = page.getViewport({ scale: 1 });
+    const items = (await page.getTextContent()).items
+      .filter((it) => it.str && it.str.trim())
+      .map((it) => {
+        const t = lib.Util.transform(vp.transform, it.transform);
+        const fh = Math.hypot(t[2], t[3]) || 10;
+        return { str: it.str, x0: t[4] / vp.width, x1: (t[4] + it.width) / vp.width, cy: (t[5] - fh * 0.35) / vp.height, fh: fh / vp.height };
+      })
+      .sort((a, b) => a.cy - b.cy || a.x0 - b.x0);
+    const rows = [];
+    for (const it of items) {
+      const row = rows.at(-1);
+      if (row && Math.abs(row.cy - it.cy) < Math.max(row.fh, it.fh) * 0.5) row.items.push(it);
+      else rows.push({ cy: it.cy, fh: it.fh, items: [it] });
+    }
+    const lines = [];
+    for (const row of rows) {
+      row.items.sort((a, b) => a.x0 - b.x0);
+      let cur = null;
+      for (const it of row.items) {
+        if (cur && it.x0 - cur.x1 < 0.06) {
+          cur.text += (/\s$/.test(cur.text) || it.x0 - cur.x1 < 0.002 ? '' : ' ') + it.str;
+          cur.x1 = Math.max(cur.x1, it.x1);
+        } else {
+          cur = { text: it.str, x0: it.x0, x1: it.x1, cy: row.cy };
+          lines.push(cur);
+        }
+      }
+    }
+    return lines;
+  } finally {
+    doc.destroy();
+  }
+}
+
+let ocrWorker = null;
+// OCR runs in the browser; nothing is uploaded. The engine and English data
+// (a few MB) download the first time someone asks for a suggestion.
+const getOcr = () => (ocrWorker ??= import('tesseract.js').then(({ createWorker }) => createWorker('eng')));
+
+async function ocrLines(pageIndex, x, y) {
+  const { canvas, pinX, pinY } = await cropCanvas(pageIndex, x, y, 1800);
+  const worker = await getOcr();
+  const { data } = await worker.recognize(canvas);
+  const raw = data.lines || (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+  const lines = raw
+    .filter((l) => l.confidence === undefined || l.confidence > 40)
+    .map((l) => ({ text: l.text.replace(/\s+/g, ' '), x0: l.bbox.x0, x1: l.bbox.x1, cy: (l.bbox.y0 + l.bbox.y1) / 2 }));
+  return { lines, pinX, pinY, lineGap: canvas.height / 14 };
+}
+
+/**
+ * The words a pin points at: { pinnedText, nearbyText, source }. Reads the PDF's
+ * own text when it has some (exact), and falls back to OCR for images and PDFs
+ * that were flattened when personal details were hidden.
+ */
+export async function textAroundPin(post, pin) {
+  if (post.asset_mime === 'application/pdf') {
+    try {
+      const lines = await pdfLines(post.image_url, pin.page);
+      if (lines.length > 3) {
+        const hit = pickLines(lines, pin.x, pin.y, { lineGap: 0.012, colPad: 0.03 });
+        return hit ? { ...hit, source: 'pdf' } : { pinnedText: '', nearbyText: '', source: 'pdf' };
+      }
+    } catch (err) {
+      console.warn('[rewrite] PDF text unavailable, using OCR', err);
+    }
+  }
+  const { lines, pinX, pinY, lineGap } = await ocrLines(pin.page, pin.x, pin.y);
+  const hit = pickLines(lines, pinX, pinY, { lineGap, colPad: 40 });
+  return hit ? { ...hit, source: 'ocr' } : { pinnedText: '', nearbyText: '', source: 'ocr' };
 }
 
 // ---------- redaction ----------

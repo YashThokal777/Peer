@@ -18,8 +18,27 @@ export const config = {
   ingestApiKey: process.env.INGEST_API_KEY || 'dev-ingest-key',
   databaseUrl: process.env.DATABASE_URL || '',
   databaseSsl: process.env.DATABASE_SSL === 'true',
-  pgliteDir: path.join(root, 'data', 'pglite'),
+  // `memory://` runs the embedded database in memory (used by the tests).
+  pgliteDir: process.env.PGLITE_DIR || path.join(root, 'data', 'pglite'),
   uploadDir: process.env.UPLOAD_DIR || path.join(root, 'uploads'),
+  // Free text-only AI rewrites through Groq. Without a key the server falls back
+  // to Claude (ANTHROPIC_API_KEY, sends an image), or says AI isn't set up.
+  groq: {
+    apiKey: process.env.GROQ_API_KEY || '',
+    model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+    baseUrl: (process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, ''),
+  },
+  // Optional S3-compatible storage for uploads (Cloudflare R2, AWS S3, ...).
+  // Without S3_BUCKET, uploads stay on local disk.
+  s3: {
+    bucket: process.env.S3_BUCKET || '',
+    endpoint: process.env.S3_ENDPOINT || '',
+    region: process.env.S3_REGION || 'auto',
+    accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+    prefix: process.env.S3_PREFIX ?? 'uploads/',
+  },
   maxUploadBytes: 10 * 1024 * 1024,
   clientOrigin: (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(','),
   clientDist: path.resolve(root, '..', 'client', 'dist'),

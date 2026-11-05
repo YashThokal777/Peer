@@ -7,7 +7,7 @@ import { useCommentActions } from '../useCommentActions.js';
 import AssetViewer from '../components/AssetViewer.jsx';
 import { ASSET_LABEL, Avatar, Icon, LevelBadge, LinkedInMark, Spinner, UserLink, VoteButton } from '../components/ui.jsx';
 import { CarryOver, JobPanel, OutcomeBanner, ReviewMeta, Scorecard, TagFilter } from '../components/ReviewPanels.jsx';
-import { TAGS, cropAroundPin } from '../review.js';
+import { TAGS, cropAroundPin, textAroundPin } from '../review.js';
 
 const byTime = (a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0);
 
@@ -24,6 +24,10 @@ export default function PostPage() {
   const [compare, setCompare] = useState(false);
   const [prev, setPrev] = useState(null); // previous version: { post, pins, comments }
   const [rewriting, setRewriting] = useState(null);
+  const [aiMode, setAiMode] = useState(null); // 'text' (Groq), 'image' (Claude) or null (not set up)
+  useEffect(() => {
+    api('/ai').then((r) => setAiMode(r.rewrite)).catch(() => setAiMode(null));
+  }, []);
 
   const requireAuth = useCallback(() => nav(`/login?next=/p/${id}`), [nav, id]);
   const onCursor = useCallback((c) => getSocket().emit('cursor', { postId: id, ...c }), [id]);
@@ -97,12 +101,20 @@ export default function PostPage() {
     }
   }
 
-  // AI rewrite: crop the page around the pin and let the server ask Claude.
+  // AI rewrite. Free mode reads the words under the pin in the browser (PDF text,
+  // or OCR) and sends only those; Claude mode sends a crop of the page.
   async function rewrite(pin) {
     setRewriting(pin.id);
     try {
-      const image = await cropAroundPin(pin.page, pin.y);
-      const r = await api(`/posts/${id}/pins/${pin.id}/rewrite`, { method: 'POST', body: { image, media_type: 'image/jpeg' } });
+      let body;
+      if (aiMode === 'text') {
+        const { pinnedText, nearbyText } = await textAroundPin(state.post, pin);
+        if (!pinnedText) throw new Error('Couldn’t read any text at that spot. Move the pin onto the line you mean.');
+        body = { pinned_text: pinnedText, nearby_text: nearbyText };
+      } else {
+        body = { image: await cropAroundPin(pin.page, pin.y), media_type: 'image/jpeg' };
+      }
+      const r = await api(`/posts/${id}/pins/${pin.id}/rewrite`, { method: 'POST', body });
       dispatch({ type: 'comment', comment: r.comment });
     } catch (err) {
       toast(err.message);
@@ -146,7 +158,7 @@ export default function PostPage() {
   const { post, room, presence } = state;
   const others = presence.filter((u) => u.id !== user?.id);
   const typingNames = Object.values(typing).filter((t) => t.userId !== user?.id).map((t) => t.name);
-  const actions = { user, voteComment, deleteComment, sendComment, retry, discard, sendTyping, requireAuth, setPinTag, rewrite, rewriting };
+  const actions = { user, voteComment, deleteComment, sendComment, retry, discard, sendTyping, requireAuth, setPinTag, rewrite, rewriting, aiMode };
   const isFeedback = post.type === 'feedback_request';
   const visibleCount = comments.filter((c) => !c.pending).length;
 
@@ -300,9 +312,11 @@ function PinThread({ pin, number, label, active, onSelect, comments, canResolve,
           <ReplyBox compact label="Reply" placeholder="Reply…" autoFocus onTyping={() => actions.sendTyping(pin.id)}
             onSend={(text) => actions.sendComment({ text, parentId: root.id, pinId: pin.id })} />
           <div className="row wrap">
-            <button type="button" className="btn quiet sm" disabled={actions.rewriting === pin.id} onClick={() => actions.rewrite(pin)}>
-              {actions.rewriting === pin.id ? 'Writing a suggestion…' : 'Suggest a rewrite'}
-            </button>
+            {actions.aiMode && (
+              <button type="button" className="btn quiet sm" disabled={actions.rewriting === pin.id} onClick={() => actions.rewrite(pin)}>
+                {actions.rewriting === pin.id ? 'Writing a suggestion…' : 'Suggest a rewrite'}
+              </button>
+            )}
             {actions.user.id === pin.created_by && (
               <label className="tag-edit meta">Kind
                 <select value={pin.tag || ''} onChange={(e) => actions.setPinTag(pin, e.target.value || null)}>

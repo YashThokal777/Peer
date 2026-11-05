@@ -42,8 +42,11 @@ export async function initDb() {
     };
   } else {
     const { PGlite } = await import('@electric-sql/pglite');
-    fs.mkdirSync(config.pgliteDir, { recursive: true });
-    acquireLock(`${config.pgliteDir}.lock`);
+    const inMemory = config.pgliteDir.startsWith('memory://');
+    if (!inMemory) {
+      fs.mkdirSync(config.pgliteDir, { recursive: true });
+      acquireLock(`${config.pgliteDir}.lock`);
+    }
     const db = new PGlite(config.pgliteDir);
     await db.waitReady;
     impl = {

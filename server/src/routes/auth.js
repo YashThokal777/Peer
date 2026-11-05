@@ -8,7 +8,8 @@ import { config } from '../config.js';
 import { enabledProviders, finish, getProvider, providerEnabled, providerNames, startUrl } from '../oauth.js';
 
 const r = Router();
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
+// 30 sign-in attempts per 15 minutes per IP. AUTH_RATE_LIMIT overrides it (the tests raise it).
+const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.AUTH_RATE_LIMIT) || 30, standardHeaders: true, legacyHeaders: false });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 r.post('/register', limiter, ah(async (req, res) => {
